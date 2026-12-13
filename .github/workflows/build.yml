@@ -2,6 +2,12 @@ name: Build portable apps
 
 on:
   workflow_dispatch:
+    inputs:
+      plattformen:
+        description: 'Welche Pakete bauen?'
+        type: choice
+        options: [linux-windows, alle]
+        default: linux-windows
   push:
     tags: ['v*']
 
@@ -9,14 +15,9 @@ jobs:
   build:
     strategy:
       fail-fast: false
+      # Started by hand: Linux + Windows unless "alle" is chosen. Tags build all three systems.
       matrix:
-        include:
-          - os: windows-latest
-            dist: dist:win
-          - os: ubuntu-latest
-            dist: dist:linux
-          - os: macos-latest
-            dist: dist:mac
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.plattformen != 'alle' && '[{"os":"windows-latest","dist":"dist:win"},{"os":"ubuntu-latest","dist":"dist:linux"}]' || '[{"os":"windows-latest","dist":"dist:win"},{"os":"ubuntu-latest","dist":"dist:linux"},{"os":"macos-latest","dist":"dist:mac"}]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

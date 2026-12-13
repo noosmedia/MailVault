@@ -1,7 +1,7 @@
 {
   "name": "mailvault",
   "productName": "MailVault",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Portables E-Mail-Archiv für den privaten Gebrauch (Windows, Linux, macOS)",
   "main": "out/main/index.js",
   "desktopName": "de.noos.mailvault.desktop",
