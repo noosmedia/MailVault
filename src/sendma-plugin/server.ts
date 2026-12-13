@@ -176,6 +176,32 @@ function safeType(t: string): string {
   return /^(image\/(png|jpe?g|gif|webp|bmp)|application\/pdf|text\/plain|audio\/|video\/)/i.test(t) ? t : 'application/octet-stream'
 }
 
+// Preview text for the message list (Sendma's "1/2/3 lines" setting). The archive keeps no ready-made
+// preview, so it is taken from the stored mail and kept in memory for the next pages.
+const snippets = new Map<string, string>()
+function htmlText(html: string): string {
+  const ent: Record<string, string> = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", auml: 'ä', ouml: 'ö', uuml: 'ü', Auml: 'Ä', Ouml: 'Ö', Uuml: 'Ü', szlig: 'ß', euro: '€' }
+  return html.replace(/<(head|style|script|title)\b[\s\S]*?<\/\1\s*>/gi, ' ').replace(/<br\s*\/?>|<\/(p|div|tr|li|h\d)>/gi, '\n').replace(/<[^>]+>/g, ' ')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&([a-z]+);/gi, (m, n) => ent[n] ?? m)
+}
+async function snippetOf(store: ReturnType<Vault['open']>, dataDir: string, id: number): Promise<string> {
+  const key = `${dataDir}|${id}`
+  const hit = snippets.get(key)
+  if (hit !== undefined) return hit
+  const p = await simpleParser(store.rawMessage(id), { skipImageLinks: true, skipTextLinks: true, skipTextToHtml: true })
+  const source = p.text?.trim() ? p.text : typeof p.html === 'string' ? htmlText(p.html) : ''
+  const text = source.split(/\r?\n/).filter((l) => !/^\s*>/.test(l)).join(' ')
+    .replace(/\[([^\]]*)\]\((?:https?|mailto):[^)]*\)/gi, '$1') // [text](link) -> text
+    .replace(/\[(?:https?|mailto|cid):[^\]]*\]/gi, '') // [link]
+    .replace(/\[(?:image|bild)\]/gi, '')
+    .replace(/<?(?:https?:\/\/|www\.)\S+/gi, '')
+    .replace(/\s+/g, ' ').trim().slice(0, 300)
+  if (snippets.size >= 5000) snippets.delete(snippets.keys().next().value as string)
+  snippets.set(key, text)
+  return text
+}
+
 export async function handle(req: IncomingMessage, res: ServerResponse, path: string, q: URLSearchParams, h: Helpers): Promise<void> {
   const M = req.method
   let m: RegExpMatchArray | null
@@ -202,6 +228,16 @@ export async function handle(req: IncomingMessage, res: ServerResponse, path: st
       if (!Number.isInteger(id) || !store.messageRow(id)) throw new VaultError('missing', 'Diese E-Mail ist nicht im Archiv.')
     }
     if (path === '/folders' && M === 'GET') return h.json(res, store.folderTree())
+    if (path === '/snippets' && M === 'POST') {
+      const b = await h.readJson(req)
+      const ids = (Array.isArray(b.ids) ? b.ids : []).map(Number).filter((n: number) => Number.isInteger(n) && n > 0).slice(0, 200)
+      const dataDir = config().dataDir ?? ''
+      const out: Record<number, string> = {}
+      for (const id of ids) {
+        try { out[id] = store.messageRow(id) ? await snippetOf(store, dataDir, id) : '' } catch { out[id] = '' }
+      }
+      return h.json(res, out)
+    }
     if (path === '/messages' && M === 'GET') {
       const folder = Number(q.get('folder'))
       if (!Number.isInteger(folder)) return h.fail(res, 'Ungültiger Ordner')

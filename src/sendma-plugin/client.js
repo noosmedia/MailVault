@@ -130,6 +130,46 @@ function onKey(e) {
   if (e.key === 'f' && view.sel) compose('forward', view.sel);
 }
 
+// The list follows Sendma's own list settings (preview lines, folder label, compact list), so both look alike.
+function applyListLook() {
+  const mv = root?.querySelector('.mv-view'); if (!mv) return;
+  const s = app.store.S.settings;
+  mv.classList.toggle('compact', s.density === 'compact');
+  mv.dataset.preview = String(s.previewLines ?? 1);
+  mv.dataset.chips = s.showAccountChip === false ? '0' : '1';
+  root.querySelector('#mv-density')?.classList.toggle('on', s.density === 'compact');
+}
+
+function setListLook(patch) {
+  const save = app.store.saveSettings;
+  if (save) save(patch).catch(ui.errToast); else Object.assign(app.store.S.settings, patch);
+  applyListLook();
+  loadSnippets();
+}
+
+// Preview texts come from the stored mails, page by page, after the list is shown
+const snips = new Map();
+async function loadSnippets() {
+  const s = app.store.S.settings;
+  if (!view || !root || Number(s.previewLines ?? 1) === 0 || s.density === 'compact') return;
+  const ids = view.items.map((m) => m.id).filter((id) => !snips.has(id)).slice(0, 200);
+  if (ids.length) {
+    let got;
+    try { got = await app.call('/snippets', { body: { ids } }); } catch { return; }
+    for (const id of ids) snips.set(id, got[id] ?? '');
+  }
+  for (const el of root.querySelectorAll('#mv-list .mi[data-id]')) {
+    if (el.querySelector('.body > .snip')) continue;
+    const text = snips.get(Number(el.dataset.id));
+    if (!text) continue;
+    const d = document.createElement('div');
+    d.className = 'snip';
+    d.textContent = text;
+    el.querySelector('.subj')?.after(d);
+    mark(d);
+  }
+}
+
 function drawShell() {
   const { icon, $ } = ui;
   const layout = app.store.S.settings.layout === 'bottom' ? 'bottom' : 'columns';
@@ -141,6 +181,8 @@ function drawShell() {
           <label class="mv-search">${icon('search', 'icon-sm')}<input id="mv-q" type="search" placeholder="Im Archiv suchen …" autocomplete="off" spellcheck="false"></label>
           <span class="grow"></span>
           <button class="icon-btn sm" id="mv-selall" data-tip="Alle E-Mails der Liste auswählen">${icon('checkSquare')}</button>
+          <button class="icon-btn sm" id="mv-preview" data-tip="Vorschau: wie viel Text je E-Mail">${icon('eye')}</button>
+          <button class="icon-btn sm" id="mv-density" data-tip="Kompakte Liste">${icon('dash')}</button>
         </div>
       </div>
       <div class="bulkbar" id="mv-bulk" hidden></div>
@@ -151,6 +193,21 @@ function drawShell() {
   </div>`;
   const lw = Number(localStorage.getItem('sendma.listW')) || 440;
   root.querySelector('.mailview').style.setProperty('--list-w', `${lw}px`);
+  applyListLook();
+  $('#mv-preview').onclick = (e) => {
+    const cur = Number(app.store.S.settings.previewLines ?? 1);
+    const chips = app.store.S.settings.showAccountChip !== false;
+    ui.menu([
+      { title: 'Vorschautext je E-Mail' },
+      { label: 'Aus (nur Absender und Betreff)', icon: cur === 0 ? 'check' : 'dash', action: () => setListLook({ previewLines: 0 }) },
+      { label: '1 Zeile', icon: cur === 1 ? 'check' : 'dash', action: () => setListLook({ previewLines: 1 }) },
+      { label: '2 Zeilen', icon: cur === 2 ? 'check' : 'dash', action: () => setListLook({ previewLines: 2 }) },
+      { label: '3 Zeilen', icon: cur === 3 ? 'check' : 'dash', action: () => setListLook({ previewLines: 3 }) },
+      '-',
+      { label: chips ? 'Ordner-Etikett ausblenden' : 'Ordner-Etikett anzeigen', icon: 'folder', action: () => setListLook({ showAccountChip: !chips }) },
+    ], e.currentTarget);
+  };
+  $('#mv-density').onclick = () => setListLook({ density: app.store.S.settings.density === 'compact' ? 'comfortable' : 'compact' });
   emptyReader();
   const list = $('#mv-list');
   list.addEventListener('click', (e) => {
@@ -270,7 +327,7 @@ function itemHtml(m, i) {
   const chip = view.kind === 'search' ? `<div class="meta-chips"><span class="chip">${icon('folder')}${esc(findNode(folders, m.folderId)?.name || '')}</span></div>` : '';
   return `<div class="${cls}" data-id="${m.id}" style="--i:${Math.min(i, 30)}"><div class="av-wrap" data-check>${avatar(f.name, f.addr)}<span class="chk">${icon('check', 'icon-sm')}</span></div>
     <div class="body"><div class="l1"><span class="from">${esc(who)}</span><span class="icons">${m.priority === 1 ? icon('alert', 'pr') : ''}${m.hasAttachments ? icon('paperclip') : ''}</span><time title="${esc(fmtDate(m.date, true))}">${esc(fmtDate(m.date))}</time></div>
-      <div class="subj">${esc(m.subject || '(kein Betreff)')}</div>${chip}</div>
+      <div class="subj">${esc(m.subject || '(kein Betreff)')}</div>${snips.get(m.id) ? `<div class="snip">${esc(snips.get(m.id))}</div>` : ''}${chip}</div>
     <button class="icon-btn sm message-actions" aria-label="Aktionen" aria-haspopup="menu" data-tip="Weitere Aktionen">${icon('more')}</button></div>`;
 }
 
@@ -293,8 +350,9 @@ function renderList() {
   });
   if (view.items.length < view.total) html.push('<div class="list-more">Weitere werden geladen …</div>');
   list.innerHTML = html.join('');
-  for (const el of list.querySelectorAll('.mi .from, .mi .subj')) mark(el);
+  for (const el of list.querySelectorAll('.mi .from, .mi .subj, .mi .body > .snip')) mark(el);
   renderBulk();
+  loadSnippets();
 }
 
 function renderBulk() {
