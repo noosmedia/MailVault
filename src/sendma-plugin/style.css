@@ -3,6 +3,8 @@
 .mv-tog, .mv-tog-sp { width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; }
 .mv-tog { border: 0; background: none; color: inherit; opacity: .6; cursor: pointer; padding: 0; border-radius: 5px; transform: rotate(-90deg); transition: transform .15s; }
 .mv-tog.open { transform: none; }
+/* Sendma stretches every span in a folder row; the spacer must keep its width */
+.mv-tree .folder-item > span.mv-tog-sp { flex: none; }
 .mv-tog:hover { opacity: 1; background: color-mix(in srgb, currentColor 12%, transparent); }
 html.side-collapsed .mv-tog, html.side-collapsed .mv-tog-sp { display: none; }
 .mv-note span { white-space: normal; line-height: 1.35; font-size: 12px; }

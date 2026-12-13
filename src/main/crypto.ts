@@ -111,8 +111,10 @@ export class KeyStore {
 
   // Unlocks with a master key handed over earlier (Sendma plugin). The key must belong to this key
   // file (same key id); after a password change the key id changes and the old key is refused.
+  // Key files of older versions have no id yet; then only the caller's check against the archive
+  // content decides (a password change always writes a new id).
   useKey(key: Buffer, keyId: string | undefined): boolean {
-    if (key.length !== 32 || !keyId || keyId !== this.file.id) return false
+    if (key.length !== 32 || (keyId ?? '') !== (this.file.id ?? '')) return false
     this.key = Buffer.from(key)
     return true
   }

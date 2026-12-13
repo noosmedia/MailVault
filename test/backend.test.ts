@@ -20,7 +20,7 @@ import { DEFAULT_UI, UiStore, zoomFactor } from '../src/main/ui'
 import { isRiskyAttachment, removeStaleTempFiles, removeTempFiles, writeTempFile } from '../src/main/safety'
 import { buildAddinFile } from '../src/main/sendmaPlugin'
 import * as sendmaPluginServer from '../src/sendma-plugin/server'
-import { accountKey, Vault, VaultError } from '../src/sendma-plugin/vault'
+import { accountKey, checkArchive, Vault, VaultError } from '../src/sendma-plugin/vault'
 import { DatabaseSync } from 'node:sqlite'
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { copyFileSync, renameSync, statSync } from 'node:fs'
@@ -864,4 +864,17 @@ test('Sendma-Plugin: Archiv ohne Kennwort ohne Nachfrage, falscher Ordner und fa
   assert.throws(() => wrong.open(), (e: unknown) => e instanceof VaultError && e.code === 'password')
   const stale = new Vault(() => ({ dataDir: prot.dir, keyId: 'alt', key: Buffer.alloc(32, 7).toString('base64') }), (s) => s)
   assert.throws(() => stale.open(), (e: unknown) => e instanceof VaultError && e.code === 'password')
+
+  // Schlüsseldatei einer älteren MailVault-Version (ohne Kennung): Kennwort einmal eingeben, dann geht es
+  const oldDir = prot.dir
+  const kf = JSON.parse(readFileSync(join(oldDir, 'vault.key'), 'utf8')) as Record<string, unknown>
+  delete kf.id
+  writeFileSync(join(oldDir, 'vault.key'), JSON.stringify(kf))
+  const found = checkArchive(oldDir, 'geheim1')
+  assert.equal(found.keyId, undefined)
+  const legacy = new Vault(() => ({ dataDir: oldDir, key: found.key!.toString('base64') }), (s) => s)
+  assert.ok(legacy.open().stats().messages >= 1, 'alte Schlüsseldatei wird mit dem gespeicherten Schlüssel geöffnet')
+  legacy.close()
+  const legacyWrong = new Vault(() => ({ dataDir: oldDir, key: Buffer.alloc(32, 7).toString('base64') }), (s) => s)
+  assert.throws(() => legacyWrong.open(), (e: unknown) => e instanceof VaultError && e.code === 'password', 'falscher Schlüssel wird trotzdem erkannt')
 })

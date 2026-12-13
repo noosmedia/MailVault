@@ -245,6 +245,17 @@ function showListError(e) {
   list.innerHTML = `<div class="empty"><div class="big">${icon('vault')}</div><h3>Archiv nicht verfügbar</h3><p>${esc(e.message)}</p></div>`;
 }
 
+// Suchwörter der aktuellen Suche ("genaue Wortgruppe" bleibt zusammen)
+function searchTerms() {
+  if (!view || view.kind !== 'search' || !view.q) return [];
+  return (view.q.match(/"[^"]+"|\S+/g) || []).map((t) => t.replace(/^"|"$/g, '')).filter(Boolean);
+}
+
+// farbig markieren wie bei Sendmas eigener Suche (ältere Sendma-Fassungen ohne markTerms: ohne Markierung)
+function mark(root, terms = searchTerms()) {
+  if (root && terms.length && app.markTerms) app.markTerms(root, terms);
+}
+
 function parseFrom(s) {
   const m = String(s || '').match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>/);
   if (m) return { name: m[1].trim(), addr: m[2].trim() };
@@ -282,6 +293,7 @@ function renderList() {
   });
   if (view.items.length < view.total) html.push('<div class="list-more">Weitere werden geladen …</div>');
   list.innerHTML = html.join('');
+  for (const el of list.querySelectorAll('.mi .from, .mi .subj')) mark(el);
   renderBulk();
 }
 
@@ -380,7 +392,13 @@ async function openMsg(id) {
         <button class="icon-btn sm" data-att="open" data-tip="Mit Standardprogramm öffnen">${icon('external')}</button></div>`).join('')}</div>` : ''}
     </article>`;
   const card = sc.querySelector('.msgcard');
-  if (m.html) app.mountMailFrame(card, m.html, false);
+  const terms = searchTerms();
+  const markFrame = () => mark(card.querySelector('iframe')?.contentDocument?.body, terms);
+  mark(sc.querySelector('.reader-subject'), terms);
+  mark(card.querySelector('.mc-head .who'), terms);
+  mark(card.querySelector('.mc-atts'), terms);
+  if (m.html) Promise.resolve(app.mountMailFrame(card, m.html, false)).then(markFrame);
+  else mark(card.querySelector('.mc-body'), terms);
   r.onclick = async (e) => {
     const a = e.target.closest('[data-a]');
     const at = e.target.closest('[data-att]');
@@ -394,7 +412,7 @@ async function openMsg(id) {
       return;
     }
     if (!a) return;
-    if (a.dataset.a === 'loadimg') { a.closest('.remote-bar').remove(); app.mountMailFrame(card, m.html, true); }
+    if (a.dataset.a === 'loadimg') { a.closest('.remote-bar').remove(); Promise.resolve(app.mountMailFrame(card, m.html, true)).then(markFrame); }
     if (['reply', 'replyAll', 'forward'].includes(a.dataset.a)) compose(a.dataset.a, m.id);
     if (a.dataset.a === 'restore') restoreDialog([m.id]);
     if (a.dataset.a === 'save') saveEml(m.id);
