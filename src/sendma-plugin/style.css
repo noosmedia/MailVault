@@ -6,6 +6,12 @@
 /* Sendma stretches every span in a folder row; the spacer must keep its width */
 .mv-tree .folder-item > span.mv-tog-sp { flex: none; }
 .mv-tog:hover { opacity: 1; background: color-mix(in srgb, currentColor 12%, transparent); }
+/* Archive section in the sidebar: own colour and frame, so it is not mixed up with Sendma's own folders */
+.nav-sec[data-sec="p-mailvault"] { --mv-c: #f2b33d; --c1: var(--mv-c); --c2: #e8873a; --acc: var(--mv-c);
+  margin-top: 12px; padding: 2px 4px 6px; border-radius: 12px;
+  background: color-mix(in srgb, var(--mv-c) 9%, transparent); border: 1px solid color-mix(in srgb, var(--mv-c) 35%, transparent); }
+.nav-sec[data-sec="p-mailvault"] > .nav-sec-head { color: var(--mv-c); }
+.nav-sec[data-sec="p-mailvault"] a[data-nav] i { color: var(--mv-c); }
 html.side-collapsed .mv-tog, html.side-collapsed .mv-tog-sp { display: none; }
 .mv-note span { white-space: normal; line-height: 1.35; font-size: 12px; }
 .mv-search { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 160px; max-width: 340px; height: 32px; padding: 0 10px; border-radius: 10px;

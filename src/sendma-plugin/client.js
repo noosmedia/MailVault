@@ -58,9 +58,9 @@ function renderSidebar(el) {
   const html = `<div class="nav-sec" data-sec="p-mailvault">
     <button class="nav-sec-head" data-sec-head="p-mailvault"><span>MailVault-Archiv</span>${icon('chevDown', 'acc-chev icon-sm')}</button>
     <div class="nav-sec-body">
-      <a href="#/p/mailvault/search" data-nav="p:mailvault/search" data-tip-side="Archiv durchsuchen" style="--c1:var(--c-archive-1);--c2:var(--c-archive-2)">${icon('search')}<span>Archiv durchsuchen</span></a>
+      <a href="#/p/mailvault/search" data-nav="p:mailvault/search" data-tip-side="Archiv durchsuchen">${icon('search')}<span>Archiv durchsuchen</span></a>
       <div class="mv-tree">${items}</div>
-      <a href="#/p/mailvault/setup" data-nav="p:mailvault/setup" data-tip-side="Zugang zum MailVault-Archiv" style="--c1:var(--c-archive-1);--c2:var(--c-archive-2)">${icon('vault')}<span>Archiv-Zugang</span></a>
+      <a href="#/p/mailvault/setup" data-nav="p:mailvault/setup" data-tip-side="Zugang zum MailVault-Archiv">${icon('vault')}<span>Archiv-Zugang</span></a>
     </div></div>`;
   if (el.dataset.html === html) return;
   const closed = JSON.parse(localStorage.getItem('sendma.closedSec') || '[]').includes('p-mailvault');
