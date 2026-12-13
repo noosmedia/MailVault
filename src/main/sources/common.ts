@@ -1,0 +1,49 @@
+import { readdir } from 'node:fs/promises'
+import { join } from 'node:path'
+
+export interface SourceMessage {
+  raw: Buffer
+  folderPath: string[] // path below the profile's archive folder
+  date?: number
+  unread?: boolean
+}
+
+export interface SourceContext {
+  signal: AbortSignal
+  log(msg: string): void
+  progress(current: number, total: number, phase?: string): void
+  getState(key: string): string | null
+  setState(key: string, value: string): void
+  // Selected-folder test on the source path (joined with '/').
+  wantsFolder(path: string, special: boolean): boolean
+  // Decides by date/unread whether a message must be fetched at all (pre-download filter).
+  accepts(date: number | undefined, unread: boolean | undefined): boolean
+}
+
+const SPECIAL = /^(drafts?|entw(ü|ue)rfe|junk|spam|junk-e-mail|templates?|vorlagen|trash|papierkorb|deleted( items| messages)?|gel(ö|oe)schte( elemente| objekte)?|bin)$/i
+
+export function isSpecialName(name: string): boolean {
+  return SPECIAL.test(name.trim())
+}
+
+export async function* walkFiles(dir: string, recursive: boolean, exts: Set<string>, rel: string[] = []): AsyncGenerator<{ path: string; rel: string[] }> {
+  let entries
+  try {
+    entries = await readdir(dir, { withFileTypes: true })
+  } catch {
+    return
+  }
+  entries.sort((a, b) => a.name.localeCompare(b.name))
+  for (const e of entries) {
+    const p = join(dir, e.name)
+    if (e.isDirectory()) {
+      if (recursive) yield* walkFiles(p, recursive, exts, [...rel, e.name])
+    } else if (exts.has(e.name.toLowerCase().split('.').pop() ?? '')) {
+      yield { path: p, rel }
+    }
+  }
+}
+
+export function checkAbort(signal: AbortSignal): void {
+  if (signal.aborted) throw new Error('Abgebrochen')
+}

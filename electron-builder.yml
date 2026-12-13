@@ -1,0 +1,33 @@
+appId: de.noos.mailvault
+productName: MailVault
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+  - package.json
+asar: true
+extraResources:
+  - from: build/icon.png
+    to: icon.png
+win:
+  target: [portable, zip]
+  artifactName: ${productName}-${version}-win-${arch}.${ext}
+portable:
+  artifactName: ${productName}-${version}-win-portable.exe
+linux:
+  target: [AppImage, tar.gz]
+  category: Office
+  icon: build/icon.png
+  executableName: mailvault
+  desktop:
+    entry:
+      StartupWMClass: de.noos.mailvault
+  artifactName: ${productName}-${version}-linux-${arch}.${ext}
+mac:
+  target:
+    - target: zip
+      arch: [x64, arm64]
+  category: public.app-category.productivity
+  identity: null
+  artifactName: ${productName}-${version}-mac-${arch}.${ext}

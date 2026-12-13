@@ -1,0 +1,5 @@
+const s = require('node:sqlite')
+const db = new s.DatabaseSync(':memory:')
+db.exec(`create virtual table t using fts5(a, tokenize="unicode61 remove_diacritics 2")`)
+db.prepare('insert into t values (?)').run('Hallo Wélt Überweisung')
+console.log(process.versions.node, process.versions.electron, JSON.stringify(db.prepare(`select * from t where t match 'uberw*'`).all()))
