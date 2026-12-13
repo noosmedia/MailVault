@@ -34,7 +34,7 @@ Alle Daten liegen im Ordner **`MailVaultData` neben der Programmdatei** (`archiv
 
 Ein anderes Datenverzeichnis lässt sich über die Umgebungsvariable `MAILVAULT_DATA` setzen.
 
-Unter Linux legt MailVault beim Start einen Anwendungseintrag an (`~/.local/share/applications/de.noos.mailvault.desktop` plus Icon unter `~/.local/share/icons`), der auf die aktuelle Programmdatei zeigt. Erst damit zeigen GNOME und KDE das Icon in der Taskleiste. Beim Verschieben der App wird der Eintrag beim nächsten Start aktualisiert.
+Unter Linux legt MailVault beim Start einen Anwendungseintrag an (`~/.local/share/applications/de.noos.mailvault.desktop` plus Icon unter `~/.local/share/icons`), der auf die aktuelle Programmdatei zeigt. Zeigt der Eintrag bereits auf ein anderes, noch vorhandenes MailVault in einem anderen Ordner (also mit anderem Archiv) oder läuft die App mit `MAILVAULT_DATA`, bleibt er unverändert; so leitet ein Probestart einer zweiten Kopie das Startmenü nicht auf ein leeres Archiv um. Eine neue Version im selben Ordner übernimmt den Eintrag. Erst damit zeigen GNOME und KDE das Icon in der Taskleiste. Beim Verschieben der App wird der Eintrag beim nächsten Start aktualisiert.
 
 Zeitpläne laufen nur, solange MailVault geöffnet ist. Unter *Verwaltung → Automatisierung* (oder im Zeitplan-Dialog) lässt sich einstellen, dass MailVault beim Schließen des Fensters im Infobereich weiterläuft. Beenden dann über das Symbol im Infobereich.
 

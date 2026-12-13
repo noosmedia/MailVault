@@ -10,6 +10,7 @@ import type {
 import { UiStore, zoomFactor } from './ui'
 import { nextRunAfter } from '@shared/schedule'
 import type { InvokeChannel } from '@shared/channels'
+import { keepForeignEntry } from './desktopEntry'
 import { Archive } from './archive'
 import { ProfileQueue } from './queue'
 import { autodetect, PRESETS } from './autodetect'
@@ -52,6 +53,10 @@ function installLinuxDesktopEntry(): void {
   if (process.platform !== 'linux' || !app.isPackaged) return
   try {
     const share = process.env.XDG_DATA_HOME ?? join(homedir(), '.local', 'share')
+    const file = join(share, 'applications', `${DESKTOP_ID}.desktop`)
+    const existing = existsSync(file) ? readFileSync(file, 'utf8') : null
+    // Do not redirect the start menu to another archive (e.g. a test start of a second copy).
+    if (keepForeignEntry(existing, launcherPath(), !!process.env.MAILVAULT_DATA, existsSync)) return
     const iconDir = join(share, 'icons', 'hicolor', '512x512', 'apps')
     const icon = join(iconDir, `${DESKTOP_ID}.png`)
     mkdirSync(iconDir, { recursive: true })
@@ -60,10 +65,8 @@ function installLinuxDesktopEntry(): void {
       '[Desktop Entry]', 'Type=Application', 'Name=MailVault', 'Comment=Portables E-Mail-Archiv',
       `Exec="${launcherPath()}" %U`, `Icon=${icon}`, 'Terminal=false', 'Categories=Office;Email;', `StartupWMClass=${DESKTOP_ID}`, ''
     ].join('\n')
-    const appsDir = join(share, 'applications')
-    const file = join(appsDir, `${DESKTOP_ID}.desktop`)
-    mkdirSync(appsDir, { recursive: true })
-    if (!existsSync(file) || readFileSync(file, 'utf8') !== entry) writeFileSync(file, entry)
+    mkdirSync(join(share, 'applications'), { recursive: true })
+    if (existing !== entry) writeFileSync(file, entry)
   } catch {
     // desktop integration is best effort
   }

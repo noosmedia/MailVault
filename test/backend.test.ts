@@ -487,3 +487,23 @@ test('Kanalliste: Backend meldet genau die erlaubten Kanäle an, die Oberfläche
   assert.equal(isEventChannel('job:progress'), true)
   assert.equal(isEventChannel('app:status'), false)
 })
+
+test('Startmenü-Eintrag: ein zweites MailVault mit anderem Archiv übernimmt ihn nicht', async () => {
+  const { execTarget, keepForeignEntry } = await import('../src/main/desktopEntry')
+  const entry = (exe: string): string => `[Desktop Entry]\nType=Application\nName=MailVault\nExec="${exe}" %U\n`
+  const echt = '/home/u/Dokumente/MailVault/mailvault'
+  const exists = (p: string): boolean => p === echt
+  assert.equal(execTarget(entry(echt)), echt)
+  // kein Eintrag, kaputter Eintrag oder derselbe Pfad: anlegen bzw. aktualisieren
+  assert.equal(keepForeignEntry(null, '/x/MailVault.AppImage', false, exists), false)
+  assert.equal(keepForeignEntry('[Desktop Entry]\n', '/x/MailVault.AppImage', false, exists), false)
+  assert.equal(keepForeignEntry(entry(echt), echt, false, exists), false)
+  // Probestart aus einem anderen Ordner (anderes Archiv): Eintrag bleibt
+  assert.equal(keepForeignEntry(entry(echt), '/projekt/release/MailVault-1.2.0.AppImage', false, exists), true)
+  // neue Version im selben Ordner (gleiches Archiv): darf übernehmen
+  assert.equal(keepForeignEntry(entry(echt), '/home/u/Dokumente/MailVault/MailVault-1.2.0.AppImage', false, exists), false)
+  // mit MAILVAULT_DATA (anderer Datenordner): Eintrag bleibt, auch im selben Ordner
+  assert.equal(keepForeignEntry(entry(echt), '/home/u/Dokumente/MailVault/MailVault-1.2.0.AppImage', true, exists), true)
+  // altes Programm gibt es nicht mehr (App verschoben): übernehmen
+  assert.equal(keepForeignEntry(entry('/weg/mailvault'), '/neu/MailVault.AppImage', false, exists), false)
+})
