@@ -6,7 +6,7 @@ on:
       plattformen:
         description: 'Welche Pakete bauen?'
         type: choice
-        options: [linux-windows, alle]
+        options: [linux-windows, linux, windows, alle]
         default: linux-windows
   push:
     tags: ['v*']
@@ -15,9 +15,9 @@ jobs:
   build:
     strategy:
       fail-fast: false
-      # Started by hand: Linux + Windows unless "alle" is chosen. Tags build all three systems.
+      # Started by hand: the chosen systems (default Linux + Windows). Tags build all three systems.
       matrix:
-        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.plattformen != 'alle' && '[{"os":"windows-latest","dist":"dist:win"},{"os":"ubuntu-latest","dist":"dist:linux"}]' || '[{"os":"windows-latest","dist":"dist:win"},{"os":"ubuntu-latest","dist":"dist:linux"},{"os":"macos-latest","dist":"dist:mac"}]') }}
+        include: ${{ fromJSON(inputs.plattformen == 'linux' && '[{"os":"ubuntu-latest","dist":"dist:linux"}]' || inputs.plattformen == 'windows' && '[{"os":"windows-latest","dist":"dist:win"}]' || github.event_name == 'workflow_dispatch' && inputs.plattformen != 'alle' && '[{"os":"windows-latest","dist":"dist:win"},{"os":"ubuntu-latest","dist":"dist:linux"}]' || '[{"os":"windows-latest","dist":"dist:win"},{"os":"ubuntu-latest","dist":"dist:linux"},{"os":"macos-latest","dist":"dist:mac"}]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -28,7 +28,9 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-      - run: npm run ${{ matrix.dist }}
+      # --publish never: electron-builder would otherwise try to upload the AppImage to GitHub on CI.
+      - run: npm run ${{ matrix.dist }} -- --publish never
+        shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - uses: actions/upload-artifact@v4
