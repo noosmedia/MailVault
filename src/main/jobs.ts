@@ -12,7 +12,7 @@ import { readMboxSource } from './sources/mbox'
 import { readMozProfile } from './sources/mozilla'
 import { deletePop3Messages, readPop3 } from './sources/pop3'
 import { readPst } from './sources/pst'
-import { ROOT_FOLDER } from './store'
+import { ROOT_FOLDER, type ServerOrigin } from './store'
 
 const BATCH = 200
 
@@ -146,6 +146,39 @@ export class JobRunner {
       // Server-side keys (SourceMessage.ref) of messages read in this run that are stored in the archive
       // (new or already present), with their content hash; used to verify before deleting on the server.
       const stored = new Map<string, string>()
+      const runStart = Date.now()
+      const vanished: ServerOrigin[] = []
+      if (cfg.type === 'imap') {
+        ctx.server = {
+          known: (o) => !!store.originMessage(o),
+          // Moved/copied within the account (Message-ID + server size seen before), else an identical archived
+          // message from elsewhere (Message-ID + real byte size).
+          localCopy: (account, messageId, serverSize) => {
+            const h = store.findOnServerBefore(account, messageId, serverSize) ?? store.findLocalCopy(messageId, serverSize)
+            return h ? store.rawByHash(h) : undefined
+          },
+          folderDone: (f) => {
+            if (f.backfill) {
+              const folderId = folderFor(f.folderPath)
+              let n = 0
+              for (const b of f.backfill) {
+                const o = { account: f.account, mailbox: f.mailbox, uidvalidity: f.uidvalidity, uid: b.uid }
+                if (store.originMessage(o)) continue
+                const id = store.findForBackfill(folderId, b.messageId, b.size)
+                if (id === undefined) continue
+                store.recordOrigin(id, o, { folderId, profileId: p.id, verified: false, serverSize: b.size })
+                n++
+              }
+              if (n) log(`Herkunft für ${n} bereits archivierte Nachricht(en) in ${f.mailbox} nachgetragen`)
+            }
+            const present = new Set(f.present)
+            for (const o of store.presentOrigins(f.account, f.mailbox)) {
+              if (o.uidvalidity !== f.uidvalidity) store.markOriginGone(o) // folder was rebuilt on the server, old UIDs are void
+              else if (!present.has(o.uid)) vanished.push(o)
+            }
+          }
+        }
+      }
       let source: AsyncGenerator<SourceMessage>
       switch (cfg.type) {
         case 'imap':
@@ -187,7 +220,8 @@ export class JobRunner {
           const hash = hashRaw(m.raw)
           if (store.hasMessage(folderId, hash)) {
             dups++
-            if (m.ref) stored.set(m.ref, hash)
+            if (m.ref && m.verified !== false) stored.set(m.ref, hash)
+            if (m.origin) store.recordOrigin(store.messageIdOf(folderId, hash)!, m.origin, { folderId, profileId: p.id, verified: m.verified !== false, serverSize: m.serverSize })
             continue
           }
           const prepared = await prepareMessage(m.raw, folderId, exts, m.date)
@@ -197,7 +231,11 @@ export class JobRunner {
             inTx++
             count()
           }
-          if (m.ref) stored.set(m.ref, hash)
+          if (m.ref && m.verified !== false) stored.set(m.ref, hash)
+          if (m.origin) {
+            const id = store.messageIdOf(folderId, hash)
+            if (id !== undefined) store.recordOrigin(id, m.origin, { folderId, profileId: p.id, verified: m.verified !== false, serverSize: m.serverSize })
+          }
           if (inTx >= BATCH) commit()
         }
         commit()
@@ -206,6 +244,10 @@ export class JobRunner {
         throw e
       }
       log(`${seen} Nachricht(en) gelesen, ${dups} bereits archiviert`)
+      if (vanished.length) {
+        const moved = store.resolveVanished(vanished, runStart)
+        if (moved) log(`${moved} auf dem Server verschobene Nachricht(en) im Archiv nachgezogen`)
+      }
       // Delete on the server only now that everything is committed, and only what is verifiably in the archive.
       const isArchived = (h: string): boolean => store.hasArchivedHash(h)
       if (cfg.type === 'imap' && cfg.deleteFromSource?.enabled) {
@@ -213,6 +255,10 @@ export class JobRunner {
           cutoff: Date.now() - cfg.deleteFromSource.olderThanDays * 86400000,
           wantsFolder: ctx.wantsFolder,
           knownHash: (ref) => stored.get(ref),
+          originHash: (o) => {
+            const m = store.originMessage(o)
+            return m?.verified ? m.hash : undefined
+          },
           archivedMessageIds: store.archivedMessageIds(),
           isArchived,
           signal,

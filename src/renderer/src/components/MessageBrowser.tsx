@@ -233,6 +233,7 @@ function MessageView({ id, re, onDelete }: { id: number; re: RegExp | null; onDe
           {d.cc && <><span>Cc:</span><span><Highlight text={d.cc} re={re} /></span></>}
           {d.bcc && <><span>Bcc:</span><span><Highlight text={d.bcc} re={re} /></span></>}
           <span>Ordner:</span><span>{d.folderPath}</span>
+          {d.origins?.[0] && <><span>Herkunft:</span><span data-tip={d.origins[0].present ? 'Liegt noch auf dem Mailserver' : 'Liegt nicht mehr an diesem Ort auf dem Mailserver'}>{d.origins[0].mailbox} · {d.origins[0].account}{d.origins[0].present ? '' : ' (nicht mehr auf dem Server)'}</span></>}
           <span>Größe:</span><span>{fmtBytes(d.size)}{d.signed ? ' · digital signiert' : ''}</span>
           {re && <><span>Treffer:</span><span>{(marked?.hits ?? textHits) > 0 ? <mark className="hl">{marked?.hits ?? textHits} im Text markiert</mark> : 'nicht im Text (z. B. im Anhang)'}</span></>}
         </div>

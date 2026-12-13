@@ -39,6 +39,8 @@ export interface MessageDetail extends MessageSummary {
   attachments: AttachmentInfo[]
   headers: string
   signed: boolean
+  // Where the message is (or was) on the mail server; newest first, present ones before gone ones.
+  origins: { account: string; mailbox: string; present: boolean }[]
 }
 
 export type SortField = 'date' | 'from' | 'subject'

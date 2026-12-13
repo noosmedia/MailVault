@@ -1,5 +1,6 @@
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { ServerOrigin } from '../store'
 
 export interface SourceMessage {
   raw: Buffer
@@ -9,6 +10,18 @@ export interface SourceMessage {
   // Identifies the message on the server during this run (IMAP: mailbox + UID, POP3: UIDL),
   // so that it can later be deleted there after the archive copy has been verified.
   ref?: string
+  // Where the message is on the IMAP server (recorded as origin in the archive).
+  origin?: ServerOrigin
+  // false: raw comes from the archive (matched by Message-ID and size), not downloaded from the server.
+  verified?: boolean
+  serverSize?: number // RFC822.SIZE as reported by the IMAP server
+}
+
+// Origins support for IMAP sources (see readImap).
+export interface ServerContext {
+  known(o: ServerOrigin): boolean
+  localCopy(account: string, messageId: string, serverSize: number): Buffer | undefined
+  folderDone(info: { account: string; mailbox: string; uidvalidity: number; folderPath: string[]; present: number[]; backfill: { uid: number; messageId: string; size: number }[] | null }): void
 }
 
 export interface SourceContext {
@@ -21,6 +34,7 @@ export interface SourceContext {
   wantsFolder(path: string, special: boolean): boolean
   // Decides by date/unread whether a message must be fetched at all (pre-download filter).
   accepts(date: number | undefined, unread: boolean | undefined): boolean
+  server?: ServerContext
 }
 
 const SPECIAL = /^(drafts?|entw(ü|ue)rfe|junk|spam|junk-e-mail|templates?|vorlagen|trash|papierkorb|deleted( items| messages)?|gel(ö|oe)schte( elemente| objekte)?|bin)$/i

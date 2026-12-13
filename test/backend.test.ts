@@ -594,3 +594,70 @@ test('IMAP: Löschen auf dem Server – später alt genug, Markierte bleiben, nu
   assert.deepEqual(left.sort(), ['Testnachricht 22', 'Testnachricht 23', 'Testnachricht 24'], 'übrig: markiert (B), neu (C), nicht archiviert (E)')
   archive.close()
 })
+
+test('IMAP: Herkunft, nachtragen, verschobene und kopierte Mails ohne neuen Download', { skip: !process.env.MV_TEST_IMAP }, async () => {
+  const { ImapFlow } = await import('imapflow')
+  const [host, portStr] = String(process.env.MV_TEST_IMAP).split(':')
+  const user = `mvh${Date.now()}@example.org`
+  const imap = { email: user, host, port: Number(portStr), security: 'none' as const, acceptAllCerts: false, user, password: 'x' }
+  const client = new ImapFlow({ host, port: Number(portStr), secure: false, doSTARTTLS: false, auth: { user, pass: 'x' }, logger: false })
+  await client.connect()
+  await client.mailboxCreate('Projekte')
+  await client.append('INBOX', mail(31), ['\\Seen'])
+  await client.append('INBOX', mail(32), ['\\Seen'])
+
+  const archive = new Archive(tmp())
+  const jobs = new JobRunner(archive, () => undefined)
+  const store = archive.store
+  const cfg: ArchiveProfileConfig = {
+    type: 'imap', imap, folders: { mode: 'all', excludeSpecial: true, selected: [] },
+    filter: { includeUnread: true, olderThan: { kind: 'none' } }, targetFolderName: 'IMAP'
+  }
+  const id = store.saveProfile({ kind: 'archive', name: 'IMAP', config: cfg })
+  const run = async (): Promise<void> => assert.equal(await jobs.runArchiveProfile(store.profile(id)!), 'success')
+  const idOf = (n: number): number[] => (store.db.prepare("SELECT id FROM messages WHERE message_id = ? ORDER BY id").all(`<m${n}@example.org>`) as { id: number }[]).map((r) => Number(r.id))
+
+  await run()
+  assert.equal(store.stats().messages, 2)
+  const o31 = store.originsOf(idOf(31)[0])
+  assert.equal(o31.length, 1)
+  assert.equal(o31[0].mailbox, 'INBOX')
+  assert.equal(o31[0].account, user.toLowerCase() + '@' + host)
+  assert.equal(o31[0].verified, true, 'aus den heruntergeladenen Bytes erfasst')
+
+  // Archiv wie vor dieser Version: keine Herkunft gespeichert -> wird einmalig aus den Kopfdaten nachgetragen
+  store.db.exec("DELETE FROM origins; DELETE FROM source_state WHERE key LIKE 'origins:%'")
+  await run()
+  assert.equal(store.stats().messages, 2, 'nichts doppelt')
+  assert.equal(store.originsOf(idOf(31)[0]).length, 1)
+  assert.equal(store.originsOf(idOf(31)[0])[0].verified, false, 'nachgetragen über Message-ID und Größe')
+
+  // auf dem Server: 31 nach „Projekte“ verschieben, 32 nach „Projekte“ kopieren
+  await client.mailboxOpen('INBOX')
+  const uids = (await client.search({ all: true }, { uid: true })) as number[]
+  let subj31 = 0
+  for await (const m of client.fetch(uids.join(','), { uid: true, envelope: true }, { uid: true })) if (m.envelope?.subject === 'Testnachricht 31') subj31 = m.uid
+  await client.messageMove(String(subj31), 'Projekte', { uid: true })
+  await client.messageCopy(String(uids.find((u) => u !== subj31)), 'Projekte', { uid: true })
+
+  let localReads = 0
+  const orig = store.rawByHash.bind(store)
+  store.rawByHash = (h: string) => { localReads++; return orig(h) }
+  await run()
+  store.rawByHash = orig
+  assert.equal(localReads, 2, 'verschobene und kopierte Mail kommen aus dem Archiv, nicht vom Server')
+  assert.equal(idOf(31).length, 1, 'verschobene Mail liegt nur einmal im Archiv')
+  assert.equal(store.folderPath(Number(store.messageRow(idOf(31)[0])!.folder_id)), 'IMAP/Projekte', 'im Archiv mitverschoben')
+  const after = store.originsOf(idOf(31)[0])
+  assert.deepEqual(after.map((o) => [o.mailbox, o.goneAt === null]), [['Projekte', true], ['INBOX', false]])
+  assert.equal(idOf(32).length, 2, 'Kopie auf dem Server = zweiter Eintrag im Ordner Projekte')
+  assert.equal(store.stats().messages, 3)
+  const log = store.results({ from: 0, to: Date.now() + 1, profileId: id, status: 'all' })[0]
+  assert.match(String((log as { log?: string }).log ?? ''), /1 auf dem Server verschobene Nachricht/)
+
+  // erneuter Lauf: nichts Neues, nichts heruntergeladen
+  await run()
+  assert.equal(store.stats().messages, 3)
+  await client.logout()
+  archive.close()
+})

@@ -3,7 +3,7 @@ import type { ArchiveProfileConfig, ImapConfig, SourceFolder } from '@shared/typ
 import type { SourceContext, SourceMessage } from './common'
 import { checkAbort, isSpecialName } from './common'
 import { hashRaw } from '../parse'
-import { normalizeMessageId } from '../store'
+import { normalizeMessageId, type ServerOrigin } from '../store'
 
 const SPECIAL_USE = new Set(['\\Drafts', '\\Junk', '\\Trash', '\\All', '\\Flagged'])
 
@@ -64,10 +64,19 @@ async function wantedBoxes(client: ImapFlow, wants: (path: string, special: bool
   })
 }
 
+// Account key for origins: "user@host", lower case.
+export function imapAccount(c: ImapConfig): string {
+  return `${c.user}@${c.host}`.toLowerCase()
+}
+
 // Incremental archiving: per mailbox we remember UIDVALIDITY and the highest UID below which
 // every message is either archived or permanently skipped.
+// With ctx.server (origins): messages already archived from exactly this place are skipped, messages whose
+// Message-ID and size match an archived message are taken from the archive instead of being downloaded, and
+// after each folder the present UIDs are reported (moves/deletions on the server, one-time backfill of origins).
 export async function* readImap(cfg: ArchiveProfileConfig, ctx: SourceContext): AsyncGenerator<SourceMessage> {
   const c = cfg.imap!
+  const account = imapAccount(c)
   const client = imapClient(c)
   await client.connect()
   try {
@@ -81,36 +90,65 @@ export async function* readImap(cfg: ArchiveProfileConfig, ctx: SourceContext): 
       const lock = await client.getMailboxLock(box.path, { readOnly: true })
       try {
         const mb = client.mailbox
-        if (!mb || mb.exists === 0) continue
+        if (!mb) continue
+        const uidvalidity = Number(mb.uidValidity)
+        const origin = (uid: number) => ({ account, mailbox: box.path, uidvalidity, uid })
         const key = `uid:${box.path}`
         const [validity, last] = (ctx.getState(key) ?? '0:0').split(':')
         let lastUid = validity === String(mb.uidValidity) ? Number(last) : 0
-        const candidates: { uid: number; date: number; unread: boolean }[] = []
-        for await (const m of client.fetch(`${lastUid + 1}:*`, { uid: true, flags: true, internalDate: true }, { uid: true })) {
-          if (m.uid <= lastUid) continue
-          const d = m.internalDate instanceof Date ? m.internalDate.getTime() : Date.parse(String(m.internalDate))
-          candidates.push({ uid: m.uid, date: d, unread: !m.flags?.has('\\Seen') })
+        const prevLastUid = lastUid
+        const candidates: { uid: number; date: number; unread: boolean; messageId: string; size: number }[] = []
+        if (mb.exists > 0) {
+          for await (const m of client.fetch(`${lastUid + 1}:*`, { uid: true, flags: true, internalDate: true, envelope: true, size: true }, { uid: true })) {
+            if (m.uid <= lastUid) continue
+            const d = m.internalDate instanceof Date ? m.internalDate.getTime() : Date.parse(String(m.internalDate))
+            candidates.push({ uid: m.uid, date: d, unread: !m.flags?.has('\\Seen'), messageId: m.envelope?.messageId ?? '', size: Number(m.size ?? 0) })
+          }
         }
         candidates.sort((a, b) => a.uid - b.uid)
-        const wanted = candidates.filter((m) => ctx.accepts(m.date, m.unread))
+        const accepted = candidates.filter((m) => ctx.accepts(m.date, m.unread))
         const firstSkipped = candidates.find((m) => !ctx.accepts(m.date, m.unread))?.uid
-        let done = 0
+        // Already archived from exactly this server message: nothing to do.
+        const wanted = ctx.server ? accepted.filter((m) => !ctx.server!.known(origin(m.uid))) : accepted
+        let done = accepted.length - wanted.length
         for (let i = 0; i < wanted.length; i += 50) {
           checkAbort(ctx.signal)
           const batch = wanted.slice(i, i + 50)
           const got: SourceMessage[] = []
-          for await (const m of client.fetch(batch.map((b) => b.uid).join(','), { uid: true, source: true }, { uid: true })) {
-            const meta = batch.find((b) => b.uid === m.uid)!
-            if (m.source) got.push({ raw: m.source, folderPath, date: meta.date, unread: meta.unread, ref: imapRef(box.path, m.uid) })
+          const download: typeof batch = []
+          for (const b of batch) {
+            const local = ctx.server?.localCopy(account, b.messageId, b.size)
+            if (local) got.push({ raw: local, folderPath, date: b.date, unread: b.unread, ref: imapRef(box.path, b.uid), origin: origin(b.uid), verified: false, serverSize: b.size })
+            else download.push(b)
+          }
+          if (download.length) {
+            for await (const m of client.fetch(download.map((b) => b.uid).join(','), { uid: true, source: true }, { uid: true })) {
+              const meta = download.find((b) => b.uid === m.uid)!
+              if (m.source) got.push({ raw: m.source, folderPath, date: meta.date, unread: meta.unread, ref: imapRef(box.path, m.uid), origin: origin(m.uid), verified: true, serverSize: meta.size })
+            }
           }
           for (const g of got) {
             yield g
             done++
           }
-          ctx.progress(done, wanted.length, `${box.path} (${bi}/${boxes.length})`)
+          ctx.progress(done, accepted.length, `${box.path} (${bi}/${boxes.length})`)
         }
         const maxUid = candidates.length ? candidates[candidates.length - 1].uid : lastUid
         lastUid = firstSkipped !== undefined ? firstSkipped - 1 : maxUid
+        if (ctx.server) {
+          const present = mb.exists > 0 ? ((await client.search({ all: true }, { uid: true })) || []) : []
+          // One-time backfill of origins for messages archived before origins existed (header data only).
+          let backfill: { uid: number; messageId: string; size: number }[] | null = null
+          const bfKey = `origins:${box.path}`
+          if (ctx.getState(bfKey) !== String(uidvalidity) && prevLastUid > 0 && mb.exists > 0) {
+            backfill = []
+            for await (const m of client.fetch(`1:${prevLastUid}`, { uid: true, envelope: true, size: true }, { uid: true })) {
+              if (m.uid <= prevLastUid) backfill.push({ uid: m.uid, messageId: m.envelope?.messageId ?? '', size: Number(m.size ?? 0) })
+            }
+          }
+          ctx.server.folderDone({ account, mailbox: box.path, uidvalidity, folderPath, present, backfill })
+          ctx.setState(bfKey, String(uidvalidity))
+        }
         ctx.setState(key, `${mb.uidValidity}:${lastUid}`)
       } finally {
         lock.release()
@@ -125,6 +163,7 @@ export interface ImapCleanup {
   cutoff: number // delete messages received (INTERNALDATE) before this time
   wantsFolder: (path: string, special: boolean) => boolean
   knownHash: (ref: string) => string | undefined // content hashes of messages read in this run
+  originHash?: (o: ServerOrigin) => string | undefined // content hash recorded (verified) for this server message
   archivedMessageIds: Set<string> // normalized, see normalizeMessageId
   isArchived: (hash: string) => boolean
   signal: AbortSignal
@@ -164,7 +203,7 @@ export async function cleanupImap(c: ImapConfig, o: ImapCleanup): Promise<void> 
               flagged++
               continue
             }
-            const known = o.knownHash(imapRef(box.path, m.uid))
+            const known = o.knownHash(imapRef(box.path, m.uid)) ?? o.originHash?.({ account: imapAccount(c), mailbox: box.path, uidvalidity: Number(client.mailbox!.uidValidity), uid: m.uid })
             if (known) {
               if (o.isArchived(known)) del.push(m.uid)
               else missing++

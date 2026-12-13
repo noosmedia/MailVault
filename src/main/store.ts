@@ -43,6 +43,18 @@ CREATE TABLE IF NOT EXISTS results (
   new_count INTEGER, started INTEGER, ended INTEGER, host TEXT, log TEXT
 );
 CREATE TABLE IF NOT EXISTS source_state (profile_id INTEGER, key TEXT, value TEXT, PRIMARY KEY(profile_id, key));
+-- Where an archived message lives (or lived) on an IMAP server. verified = 1: recorded from the downloaded
+-- bytes of exactly this server message; 0: matched by Message-ID only. server_size: RFC822.SIZE as reported by
+-- the server (not always the real byte count, but stable for the same message on the same server).
+CREATE TABLE IF NOT EXISTS origins (
+  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  account TEXT NOT NULL, mailbox TEXT NOT NULL, uidvalidity INTEGER NOT NULL, uid INTEGER NOT NULL,
+  folder_id INTEGER, profile_id INTEGER, verified INTEGER NOT NULL DEFAULT 0, server_size INTEGER, seen_at INTEGER NOT NULL, gone_at INTEGER,
+  PRIMARY KEY(account, mailbox, uidvalidity, uid)
+);
+CREATE INDEX IF NOT EXISTS origins_message ON origins(message_id);
+CREATE INDEX IF NOT EXISTS origins_box ON origins(account, mailbox);
+CREATE INDEX IF NOT EXISTS messages_msgid ON messages(message_id);
 `
 
 export interface NewMessage {
@@ -65,6 +77,22 @@ export interface NewMessage {
 }
 
 type Row = Record<string, unknown>
+
+export interface ServerOrigin {
+  account: string // "user@host", lower case
+  mailbox: string // server folder path
+  uidvalidity: number
+  uid: number
+}
+
+export interface OriginInfo extends ServerOrigin {
+  messageId: number
+  folderId: number | null
+  profileId: number | null
+  verified: boolean
+  seenAt: number
+  goneAt: number | null
+}
 
 // "<abc@host>", " abc@host " → "abc@host" (mail parser and IMAP envelope may differ in brackets/whitespace).
 export function normalizeMessageId(id: string | undefined | null): string {
@@ -266,6 +294,7 @@ export class Store {
         const r = this.messageRow(id)
         if (!r) continue
         if (this.hasMessage(folderId, String(r.hash))) {
+          this.transferOrigins(id, this.messageIdOf(folderId, String(r.hash))!)
           this.q('DELETE FROM fts WHERE rowid = ?').run(id)
           this.q('DELETE FROM messages WHERE id = ?').run(id)
         } else {
@@ -273,6 +302,122 @@ export class Store {
         }
       }
     })
+  }
+
+  messageIdOf(folderId: number, hash: string): number | undefined {
+    const r = this.q('SELECT id FROM messages WHERE folder_id = ? AND hash = ?').get(folderId, hash) as Row | undefined
+    return r ? Number(r.id) : undefined
+  }
+
+  // ---- origins (where a message is on the mail server) ----
+
+  recordOrigin(messageId: number, o: ServerOrigin, extra: { folderId: number; profileId: number | null; verified: boolean; serverSize?: number }): void {
+    this.q(`INSERT INTO origins (message_id, account, mailbox, uidvalidity, uid, folder_id, profile_id, verified, server_size, seen_at, gone_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+      ON CONFLICT(account, mailbox, uidvalidity, uid) DO UPDATE SET message_id = excluded.message_id, folder_id = excluded.folder_id,
+        profile_id = excluded.profile_id, verified = MAX(origins.verified * (origins.message_id = excluded.message_id), excluded.verified),
+        server_size = COALESCE(excluded.server_size, origins.server_size), seen_at = excluded.seen_at, gone_at = NULL`).run(
+      messageId, o.account, o.mailbox, o.uidvalidity, o.uid, extra.folderId, extra.profileId, extra.verified ? 1 : 0, extra.serverSize || null, Date.now()
+    )
+  }
+
+  // Same server message seen before under another UID/folder of the same account (a move or copy on the server):
+  // same Message-ID and same server-reported size. Returns the archived content hash.
+  findOnServerBefore(account: string, messageId: string, serverSize: number): string | undefined {
+    const id = normalizeMessageId(messageId)
+    if (!id || !serverSize) return undefined
+    const r = this.q(`SELECT m.hash FROM origins o JOIN messages m ON m.id = o.message_id JOIN blobs b ON b.hash = m.hash
+      WHERE o.account = ? AND o.server_size = ? AND m.message_id IN (?, ?) LIMIT 1`).get(account, serverSize, id, `<${id}>`) as Row | undefined
+    return r ? String(r.hash) : undefined
+  }
+
+  // One-time backfill: the archive message in this folder that corresponds to a server message. The Message-ID
+  // must be unique in the folder; if not, the raw size must also match.
+  findForBackfill(folderId: number, messageId: string, serverSize: number): number | undefined {
+    const id = normalizeMessageId(messageId)
+    if (!id) return undefined
+    const rows = this.q('SELECT id, size FROM messages WHERE folder_id = ? AND message_id IN (?, ?)').all(folderId, id, `<${id}>`) as Row[]
+    if (rows.length === 1) return Number(rows[0].id)
+    const same = rows.filter((r) => Number(r.size) === serverSize)
+    return same.length === 1 ? Number(same[0].id) : undefined
+  }
+
+  // Archive message recorded for exactly this server message (still present there), if any.
+  originMessage(o: ServerOrigin): { id: number; hash: string; verified: boolean } | undefined {
+    const r = this.q(`SELECT m.id, m.hash, o.verified FROM origins o JOIN messages m ON m.id = o.message_id
+      WHERE o.account = ? AND o.mailbox = ? AND o.uidvalidity = ? AND o.uid = ? AND o.gone_at IS NULL`).get(o.account, o.mailbox, o.uidvalidity, o.uid) as Row | undefined
+    return r ? { id: Number(r.id), hash: String(r.hash), verified: Number(r.verified) === 1 } : undefined
+  }
+
+  // Content hash of an archived message with this Message-ID and raw size (content present), if any.
+  findLocalCopy(messageId: string, size: number, folderId?: number): string | undefined {
+    const id = normalizeMessageId(messageId)
+    if (!id || !size) return undefined
+    const r = this.q(`SELECT m.hash FROM messages m JOIN blobs b ON b.hash = m.hash
+      WHERE m.message_id IN (?, ?) AND m.size = ? AND (? IS NULL OR m.folder_id = ?) LIMIT 1`).get(id, `<${id}>`, size, folderId ?? null, folderId ?? null) as Row | undefined
+    return r ? String(r.hash) : undefined
+  }
+
+  rawByHash(hash: string): Buffer {
+    const r = this.q('SELECT data FROM blobs WHERE hash = ?').get(hash) as Row | undefined
+    if (!r) throw new Error('Inhalt nicht gefunden')
+    return this.keys.open(r.data as Uint8Array)
+  }
+
+  // Present origins in one server folder.
+  presentOrigins(account: string, mailbox: string): ServerOrigin[] {
+    return (this.q('SELECT account, mailbox, uidvalidity, uid FROM origins WHERE account = ? AND mailbox = ? AND gone_at IS NULL').all(account, mailbox) as Row[])
+      .map((r) => ({ account: String(r.account), mailbox: String(r.mailbox), uidvalidity: Number(r.uidvalidity), uid: Number(r.uid) }))
+  }
+
+  markOriginGone(o: ServerOrigin): void {
+    this.q('UPDATE origins SET gone_at = ? WHERE account = ? AND mailbox = ? AND uidvalidity = ? AND uid = ? AND gone_at IS NULL').run(Date.now(), o.account, o.mailbox, o.uidvalidity, o.uid)
+  }
+
+  originsOf(messageId: number): OriginInfo[] {
+    return (this.q('SELECT * FROM origins WHERE message_id = ? ORDER BY gone_at IS NULL DESC, seen_at DESC').all(messageId) as Row[]).map((r) => ({
+      messageId: Number(r.message_id), account: String(r.account), mailbox: String(r.mailbox), uidvalidity: Number(r.uidvalidity), uid: Number(r.uid),
+      folderId: r.folder_id === null ? null : Number(r.folder_id), profileId: r.profile_id === null ? null : Number(r.profile_id),
+      verified: Number(r.verified) === 1, seenAt: Number(r.seen_at), goneAt: r.gone_at === null ? null : Number(r.gone_at)
+    }))
+  }
+
+  private transferOrigins(from: number, to: number): void {
+    this.q('UPDATE OR IGNORE origins SET message_id = ? WHERE message_id = ?').run(to, from)
+    this.q('DELETE FROM origins WHERE message_id = ?').run(from)
+  }
+
+  // Messages that disappeared from a server folder: mark the origin as gone. If the same content showed up in
+  // another folder of the same account during this run (a move on the server), the archive follows the move
+  // instead of keeping two entries: the older entry moves into the new folder (unless it was moved in the
+  // archive by hand; then it stays there) and the new entry is merged into it. Returns the number of moves.
+  resolveVanished(vanished: ServerOrigin[], runStart: number): number {
+    let moved = 0
+    this.tx(() => {
+      for (const v of vanished) {
+        const o = this.q(`SELECT o.message_id, o.folder_id, m.hash, m.folder_id AS current FROM origins o JOIN messages m ON m.id = o.message_id
+          WHERE o.account = ? AND o.mailbox = ? AND o.uidvalidity = ? AND o.uid = ? AND o.gone_at IS NULL`).get(v.account, v.mailbox, v.uidvalidity, v.uid) as Row | undefined
+        if (!o) continue
+        this.markOriginGone(v)
+        const x = Number(o.message_id)
+        const y = this.q(`SELECT m.id, m.folder_id FROM messages m JOIN origins n ON n.message_id = m.id
+          WHERE m.hash = ? AND m.id <> ? AND n.account = ? AND n.gone_at IS NULL AND n.seen_at >= ? ORDER BY n.seen_at DESC LIMIT 1`).get(String(o.hash), x, v.account, runStart) as Row | undefined
+        if (!y) continue
+        const yId = Number(y.id)
+        const target = Number(y.folder_id)
+        const untouched = o.folder_id !== null && Number(o.current) === Number(o.folder_id)
+        this.transferOrigins(yId, x)
+        this.q('DELETE FROM fts WHERE rowid = ?').run(yId)
+        this.q('DELETE FROM messages WHERE id = ?').run(yId)
+        if (untouched && target !== Number(o.current)) {
+          if (this.hasMessage(target, String(o.hash))) continue
+          this.q('UPDATE messages SET folder_id = ? WHERE id = ?').run(target, x)
+          this.q('UPDATE origins SET folder_id = ? WHERE message_id = ? AND gone_at IS NULL').run(target, x)
+        }
+        moved++
+      }
+    })
+    return moved
   }
 
   messageIdsInFolders(folderIds: number[]): number[] {

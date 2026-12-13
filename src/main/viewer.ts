@@ -57,7 +57,8 @@ export async function messageDetail(store: Store, id: number): Promise<MessageDe
     hasRemoteContent: html ? REMOTE.test(html) : false,
     attachments,
     headers: raw.subarray(0, headerEnd < 0 ? raw.length : headerEnd).toString('utf8'),
-    signed: isSigned(p)
+    signed: isSigned(p),
+    origins: store.originsOf(id).map((o) => ({ account: o.account, mailbox: o.mailbox, present: o.goneAt === null }))
   }
 }
 
