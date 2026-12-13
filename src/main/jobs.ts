@@ -7,10 +7,10 @@ import { openExporter } from './exporters'
 import { hashRaw, prepareMessage } from './parse'
 import type { SourceContext, SourceMessage } from './sources/common'
 import { readMessageFiles } from './sources/files'
-import { deleteImapMessages, readImap } from './sources/imap'
+import { cleanupImap, readImap } from './sources/imap'
 import { readMboxSource } from './sources/mbox'
 import { readMozProfile } from './sources/mozilla'
-import { readPop3 } from './sources/pop3'
+import { deletePop3Messages, readPop3 } from './sources/pop3'
 import { readPst } from './sources/pst'
 import { ROOT_FOLDER } from './store'
 
@@ -143,14 +143,13 @@ export class JobRunner {
         return store.ensureFolderPath(base, path)
       }
 
-      const deletable = new Map<string, number[]>()
-      const delCut = cfg.deleteFromSource?.enabled ? Date.now() - cfg.deleteFromSource.olderThanDays * 86400000 : null
+      // Server-side keys (SourceMessage.ref) of messages read in this run that are stored in the archive
+      // (new or already present), with their content hash; used to verify before deleting on the server.
+      const stored = new Map<string, string>()
       let source: AsyncGenerator<SourceMessage>
       switch (cfg.type) {
         case 'imap':
-          source = readImap(cfg, ctx, (box, uid, date) => {
-            if (delCut !== null && date < delCut) deletable.set(box, [...(deletable.get(box) ?? []), uid])
-          })
+          source = readImap(cfg, ctx)
           break
         case 'pop3':
           source = readPop3(cfg.pop3!, ctx)
@@ -185,8 +184,10 @@ export class JobRunner {
           seen++
           if (!accepts(m.date, m.unread)) continue
           const folderId = folderFor(m.folderPath)
-          if (store.hasMessage(folderId, hashRaw(m.raw))) {
+          const hash = hashRaw(m.raw)
+          if (store.hasMessage(folderId, hash)) {
             dups++
+            if (m.ref) stored.set(m.ref, hash)
             continue
           }
           const prepared = await prepareMessage(m.raw, folderId, exts, m.date)
@@ -196,6 +197,7 @@ export class JobRunner {
             inTx++
             count()
           }
+          if (m.ref) stored.set(m.ref, hash)
           if (inTx >= BATCH) commit()
         }
         commit()
@@ -204,7 +206,23 @@ export class JobRunner {
         throw e
       }
       log(`${seen} Nachricht(en) gelesen, ${dups} bereits archiviert`)
-      if (cfg.type === 'imap' && deletable.size) await deleteImapMessages(cfg.imap!, deletable, log)
+      // Delete on the server only now that everything is committed, and only what is verifiably in the archive.
+      const isArchived = (h: string): boolean => store.hasArchivedHash(h)
+      if (cfg.type === 'imap' && cfg.deleteFromSource?.enabled) {
+        await cleanupImap(cfg.imap!, {
+          cutoff: Date.now() - cfg.deleteFromSource.olderThanDays * 86400000,
+          wantsFolder: ctx.wantsFolder,
+          knownHash: (ref) => stored.get(ref),
+          archivedMessageIds: store.archivedMessageIds(),
+          isArchived,
+          signal,
+          log
+        })
+      }
+      if (cfg.type === 'pop3' && cfg.pop3!.deleteAfterArchive) {
+        const uids = new Set([...stored].filter(([, h]) => isArchived(h)).map(([ref]) => ref))
+        await deletePop3Messages(cfg.pop3!, uids, log)
+      }
     })
   }
 

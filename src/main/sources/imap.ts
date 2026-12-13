@@ -1,7 +1,9 @@
-import { ImapFlow } from 'imapflow'
+import { ImapFlow, type ListResponse } from 'imapflow'
 import type { ArchiveProfileConfig, ImapConfig, SourceFolder } from '@shared/types'
 import type { SourceContext, SourceMessage } from './common'
 import { checkAbort, isSpecialName } from './common'
+import { hashRaw } from '../parse'
+import { normalizeMessageId } from '../store'
 
 const SPECIAL_USE = new Set(['\\Drafts', '\\Junk', '\\Trash', '\\All', '\\Flagged'])
 
@@ -49,18 +51,27 @@ export async function listImapFolders(c: ImapConfig): Promise<SourceFolder[]> {
   })
 }
 
+// Key of a message on the server during one run (see SourceMessage.ref).
+export function imapRef(mailbox: string, uid: number): string {
+  return `${mailbox}\n${uid}`
+}
+
+async function wantedBoxes(client: ImapFlow, wants: (path: string, special: boolean) => boolean): Promise<ListResponse[]> {
+  return (await client.list()).filter((m) => {
+    if (m.flags.has('\\Noselect') || m.flags.has('\\NonExistent')) return false
+    const special = (m.specialUse ? SPECIAL_USE.has(m.specialUse) : false) || isSpecialName(m.name)
+    return wants(m.path.split(m.delimiter || '/').join('/'), special)
+  })
+}
+
 // Incremental archiving: per mailbox we remember UIDVALIDITY and the highest UID below which
 // every message is either archived or permanently skipped.
-export async function* readImap(cfg: ArchiveProfileConfig, ctx: SourceContext, onArchived: (mailbox: string, uid: number, date: number) => void): AsyncGenerator<SourceMessage & { uid: number; mailbox: string }> {
+export async function* readImap(cfg: ArchiveProfileConfig, ctx: SourceContext): AsyncGenerator<SourceMessage> {
   const c = cfg.imap!
   const client = imapClient(c)
   await client.connect()
   try {
-    const boxes = (await client.list()).filter((m) => {
-      if (m.flags.has('\\Noselect') || m.flags.has('\\NonExistent')) return false
-      const special = (m.specialUse ? SPECIAL_USE.has(m.specialUse) : false) || isSpecialName(m.name)
-      return ctx.wantsFolder(m.path.split(m.delimiter || '/').join('/'), special)
-    })
+    const boxes = await wantedBoxes(client, ctx.wantsFolder)
     let bi = 0
     for (const box of boxes) {
       bi++
@@ -87,14 +98,13 @@ export async function* readImap(cfg: ArchiveProfileConfig, ctx: SourceContext, o
         for (let i = 0; i < wanted.length; i += 50) {
           checkAbort(ctx.signal)
           const batch = wanted.slice(i, i + 50)
-          const got: (SourceMessage & { uid: number; mailbox: string })[] = []
+          const got: SourceMessage[] = []
           for await (const m of client.fetch(batch.map((b) => b.uid).join(','), { uid: true, source: true }, { uid: true })) {
             const meta = batch.find((b) => b.uid === m.uid)!
-            if (m.source) got.push({ raw: m.source, folderPath, date: meta.date, unread: meta.unread, uid: m.uid, mailbox: box.path })
+            if (m.source) got.push({ raw: m.source, folderPath, date: meta.date, unread: meta.unread, ref: imapRef(box.path, m.uid) })
           }
           for (const g of got) {
             yield g
-            onArchived(box.path, g.uid, g.date ?? 0)
             done++
           }
           ctx.progress(done, wanted.length, `${box.path} (${bi}/${boxes.length})`)
@@ -111,20 +121,80 @@ export async function* readImap(cfg: ArchiveProfileConfig, ctx: SourceContext, o
   }
 }
 
-export async function deleteImapMessages(c: ImapConfig, byMailbox: Map<string, number[]>, log: (s: string) => void): Promise<void> {
-  if (!byMailbox.size) return
+export interface ImapCleanup {
+  cutoff: number // delete messages received (INTERNALDATE) before this time
+  wantsFolder: (path: string, special: boolean) => boolean
+  knownHash: (ref: string) => string | undefined // content hashes of messages read in this run
+  archivedMessageIds: Set<string> // normalized, see normalizeMessageId
+  isArchived: (hash: string) => boolean
+  signal: AbortSignal
+  log: (s: string) => void
+}
+
+function chunks<T>(a: T[], n: number): T[][] {
+  const out: T[][] = []
+  for (let i = 0; i < a.length; i += n) out.push(a.slice(i, i + n))
+  return out
+}
+
+// "Delete on the server if older than N days": runs after every archiving pass over all
+// selected folders, so messages archived earlier are removed as soon as they are old enough.
+// Safety: a message is only deleted if a message with byte-identical content is stored in the archive.
+// Flagged messages are never deleted.
+export async function cleanupImap(c: ImapConfig, o: ImapCleanup): Promise<void> {
+  let flagged = 0
+  let missing = 0
   await withImap(c, async (client) => {
-    for (const [box, uids] of byMailbox) {
-      if (!uids.length) continue
-      const lock = await client.getMailboxLock(box)
+    for (const box of await wantedBoxes(client, o.wantsFolder)) {
+      checkAbort(o.signal)
+      const lock = await client.getMailboxLock(box.path)
       try {
-        await client.messageDelete(uids.join(','), { uid: true })
-        log(`${uids.length} Nachricht(en) in ${box} gelöscht`)
+        if (!client.mailbox || client.mailbox.exists === 0) continue
+        // SEARCH BEFORE only compares whole days; the exact cutoff is checked below.
+        const found = await client.search({ before: new Date(o.cutoff + 86400000) }, { uid: true })
+        if (!found || !found.length) continue
+        const del: number[] = []
+        const verify: number[] = []
+        for (const part of chunks(found, 500)) {
+          checkAbort(o.signal)
+          for await (const m of client.fetch(part.join(','), { uid: true, flags: true, internalDate: true, envelope: true }, { uid: true })) {
+            const d = m.internalDate instanceof Date ? m.internalDate.getTime() : Date.parse(String(m.internalDate))
+            if (!(d < o.cutoff)) continue
+            if (m.flags?.has('\\Flagged')) {
+              flagged++
+              continue
+            }
+            const known = o.knownHash(imapRef(box.path, m.uid))
+            if (known) {
+              if (o.isArchived(known)) del.push(m.uid)
+              else missing++
+              continue
+            }
+            const id = normalizeMessageId(m.envelope?.messageId)
+            if (id && !o.archivedMessageIds.has(id)) {
+              missing++
+              continue
+            }
+            verify.push(m.uid)
+          }
+        }
+        // Not read in this run: download and compare the content with the archive.
+        for (const part of chunks(verify, 50)) {
+          checkAbort(o.signal)
+          for await (const m of client.fetch(part.join(','), { uid: true, source: true }, { uid: true })) {
+            if (m.source && o.isArchived(hashRaw(m.source))) del.push(m.uid)
+            else missing++
+          }
+        }
+        for (const part of chunks(del, 500)) await client.messageDelete(part.join(','), { uid: true })
+        if (del.length) o.log(`${del.length} Nachricht(en) in ${box.path} auf dem Server gelöscht`)
       } finally {
         lock.release()
       }
     }
   })
+  if (flagged) o.log(`${flagged} markierte Nachricht(en) nicht gelöscht (Markierte werden nie gelöscht)`)
+  if (missing) o.log(`${missing} Nachricht(en) nicht gelöscht, weil sie nicht im Archiv liegen`)
 }
 
 // Export / "an IMAP-Postfach senden": APPEND into the target folder, creating it on demand.

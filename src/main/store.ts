@@ -66,6 +66,11 @@ export interface NewMessage {
 
 type Row = Record<string, unknown>
 
+// "<abc@host>", " abc@host " → "abc@host" (mail parser and IMAP envelope may differ in brackets/whitespace).
+export function normalizeMessageId(id: string | undefined | null): string {
+  return (id ?? '').trim().replace(/^<+|>+$/g, '').trim()
+}
+
 export class Store {
   readonly db: DatabaseSync
   private stmts = new Map<string, StatementSync>()
@@ -189,6 +194,22 @@ export class Store {
 
   hasMessage(folderId: number, hash: string): boolean {
     return !!this.q('SELECT 1 FROM messages WHERE folder_id = ? AND hash = ?').get(folderId, hash)
+  }
+
+  // True if a message with exactly this content is stored in the archive (in any folder, content present).
+  // Used before anything is deleted on a mail server.
+  hasArchivedHash(hash: string): boolean {
+    return !!this.q('SELECT 1 FROM messages m JOIN blobs b ON b.hash = m.hash WHERE m.hash = ? LIMIT 1').get(hash)
+  }
+
+  // All Message-IDs in the archive, normalized (see normalizeMessageId).
+  archivedMessageIds(): Set<string> {
+    const out = new Set<string>()
+    for (const r of this.q("SELECT DISTINCT message_id FROM messages WHERE message_id IS NOT NULL AND message_id <> ''").all() as Row[]) {
+      const id = normalizeMessageId(String(r.message_id))
+      if (id) out.add(id)
+    }
+    return out
   }
 
   addMessage(m: NewMessage): boolean {

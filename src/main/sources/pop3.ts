@@ -93,6 +93,11 @@ class Pop3 {
     })
   }
 
+  // Drop the connection without QUIT: the server then discards all DELE marks (RFC 1939, section 6).
+  close(): void {
+    this.sock.destroy()
+  }
+
   async quit(): Promise<void> {
     try {
       await this.cmd('QUIT')
@@ -109,10 +114,29 @@ export async function testPop3(c: Pop3Config): Promise<string> {
   return `Verbindung erfolgreich (${stat.replace('+OK', '').trim()}).`
 }
 
+// Deletes the messages with the given UIDLs on the server (new session; message numbers are looked up
+// again via UIDL). The deletion only takes effect with QUIT, so a broken connection deletes nothing.
+export async function deletePop3Messages(c: Pop3Config, uids: Set<string>, log: (s: string) => void): Promise<void> {
+  if (!uids.size) return
+  const p = await Pop3.open(c)
+  let n = 0
+  try {
+    for (const m of await p.uidl()) {
+      if (!uids.has(m.uid)) continue
+      await p.cmd(`DELE ${m.n}`)
+      n++
+    }
+    await p.quit()
+  } catch (e) {
+    p.close()
+    throw e
+  }
+  if (n) log(`${n} Nachricht(en) auf dem Server gelöscht`)
+}
+
 export async function* readPop3(c: Pop3Config, ctx: SourceContext): AsyncGenerator<SourceMessage> {
   const p = await Pop3.open(c)
   const seen = new Set<string>(JSON.parse(ctx.getState('uidl') ?? '[]') as string[])
-  const toDelete: number[] = []
   try {
     const list = await p.uidl()
     const fresh = list.filter((m) => !seen.has(m.uid))
@@ -122,12 +146,11 @@ export async function* readPop3(c: Pop3Config, ctx: SourceContext): AsyncGenerat
       i++
       ctx.progress(i, fresh.length, 'Lade Nachrichten')
       const raw = await p.multi(`RETR ${m.n}`)
-      yield { raw, folderPath: ['Posteingang'] }
+      yield { raw, folderPath: ['Posteingang'], ref: m.uid }
       seen.add(m.uid)
-      if (c.deleteAfterArchive) toDelete.push(m.n)
     }
-    for (const n of toDelete) await p.cmd(`DELE ${n}`)
-    if (toDelete.length) ctx.log(`${toDelete.length} Nachricht(en) auf dem Server gelöscht`)
+    // Deleting on the server ("deleteAfterArchive") is done by the job afterwards, see deletePop3Messages:
+    // only for messages that are verifiably stored in the archive, and only after they have been committed.
     ctx.setState('uidl', JSON.stringify([...seen].filter((u) => list.some((m) => m.uid === u))))
   } finally {
     await p.quit().catch(() => undefined)

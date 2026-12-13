@@ -6,6 +6,9 @@ export interface SourceMessage {
   folderPath: string[] // path below the profile's archive folder
   date?: number
   unread?: boolean
+  // Identifies the message on the server during this run (IMAP: mailbox + UID, POP3: UIDL),
+  // so that it can later be deleted there after the archive copy has been verified.
+  ref?: string
 }
 
 export interface SourceContext {

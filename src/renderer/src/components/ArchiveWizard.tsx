@@ -173,6 +173,7 @@ export function ArchiveWizard({ start, existing, onClose }: { start?: ArchiveSta
             <>
               <ServerForm kind="pop3" cfg={cfg.pop3} onChange={(pop3) => set({ pop3 })} />
               <p><label className="check"><input type="checkbox" checked={cfg.pop3.deleteAfterArchive} onChange={(e) => set({ pop3: { ...cfg.pop3!, deleteAfterArchive: e.target.checked } })} />E-Mails nach dem Archivieren vom Server löschen</label></p>
+              {cfg.pop3.deleteAfterArchive && <p className="small warn">Gelöscht werden nur E-Mails, die nachweislich im Archiv liegen, und erst nachdem sie gespeichert sind.</p>}
             </>
           )}
           {(cfg.type === 'thunderbird' || cfg.type === 'seamonkey') && (
@@ -252,7 +253,7 @@ export function ArchiveWizard({ start, existing, onClose }: { start?: ArchiveSta
                 Archivierte E-Mails im Postfach löschen, wenn älter als
                 <NumberField min={0} style={{ width: 70 }} value={cfg.deleteFromSource.olderThanDays} onChange={(e) => set({ deleteFromSource: { ...cfg.deleteFromSource!, olderThanDays: Number(e.target.value) } })} /> Tage
               </label>
-              {cfg.deleteFromSource.enabled && <p className="small warn">Achtung: Die E-Mails werden nach erfolgreicher Archivierung unwiderruflich vom Server entfernt.</p>}
+              {cfg.deleteFromSource.enabled && <p className="small warn">Achtung: Bei jedem Lauf werden alle E-Mails der gewählten Ordner, die älter als diese Anzahl Tage sind und inhaltsgleich im Archiv liegen, unwiderruflich vom Server entfernt – auch früher archivierte. Markierte E-Mails (Fähnchen) und E-Mails, die nicht im Archiv liegen, bleiben auf dem Server.</p>}
             </>
           )}
         </>

@@ -507,3 +507,90 @@ test('Startmenü-Eintrag: ein zweites MailVault mit anderem Archiv übernimmt ih
   // altes Programm gibt es nicht mehr (App verschoben): übernehmen
   assert.equal(keepForeignEntry(entry('/weg/mailvault'), '/neu/MailVault.AppImage', false, exists), false)
 })
+
+test('POP3: „nach Archivierung löschen“ löscht nur Archiviertes und erst nach dem Speichern', async () => {
+  const msgs = [mail(11), mail(12, { date: new Date().toUTCString() })] // alt, neu
+  const archive = new Archive(tmp())
+  const dele: { n: number; archived: boolean; openTx: boolean }[] = []
+  let quitAfterDele = false
+  const server = createServer((sock) => {
+    sock.write('+OK ready\r\n')
+    let buf = ''
+    let marked = 0
+    sock.on('data', (d) => {
+      buf += d.toString()
+      let i
+      while ((i = buf.indexOf('\r\n')) >= 0) {
+        const line = buf.slice(0, i)
+        buf = buf.slice(i + 2)
+        const [cmd, arg] = line.split(' ')
+        if (cmd === 'USER' || cmd === 'PASS') sock.write('+OK\r\n')
+        else if (cmd === 'DELE') {
+          marked++
+          dele.push({ n: Number(arg), archived: archive.store.hasArchivedHash(hashRaw(msgs[Number(arg) - 1])), openTx: archive.store.db.isTransaction })
+          sock.write('+OK\r\n')
+        } else if (cmd === 'UIDL') sock.write(`+OK\r\n${msgs.map((_, n) => `${n + 1} uid${n + 1}`).join('\r\n')}\r\n.\r\n`)
+        else if (cmd === 'RETR') sock.write(`+OK\r\n${msgs[Number(arg) - 1].toString().replace(/^\./gm, '..')}.\r\n`)
+        else if (cmd === 'QUIT') { if (marked) quitAfterDele = true; sock.write('+OK bye\r\n'); sock.end() }
+        else sock.write('-ERR\r\n')
+      }
+    })
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const port = (server.address() as { port: number }).port
+  const jobs = new JobRunner(archive, () => undefined)
+  const cfg: ArchiveProfileConfig = {
+    type: 'pop3', pop3: { email: 'a@b', host: '127.0.0.1', port, security: 'none', acceptAllCerts: false, user: 'a', password: 'p', deleteAfterArchive: true },
+    folders: { mode: 'all', excludeSpecial: true, selected: [] },
+    filter: { includeUnread: true, olderThan: { kind: 'period', amount: 1, unit: 'months' } }, targetFolderName: 'POP3'
+  }
+  const id = archive.store.saveProfile({ kind: 'archive', name: 'POP3', config: cfg })
+  assert.equal(await jobs.runArchiveProfile(archive.store.profile(id)!), 'success')
+  assert.equal(archive.store.stats().messages, 1, 'nur die alte Nachricht wird archiviert')
+  assert.deepEqual(dele, [{ n: 1, archived: true, openTx: false }], 'nur die archivierte (alte) Nachricht wird gelöscht, und erst wenn sie gespeichert ist')
+  assert.ok(quitAfterDele, 'Löschen wird mit QUIT bestätigt')
+  server.close()
+  archive.close()
+})
+
+// Läuft nur mit einem IMAP-Testserver, z. B. GreenMail:
+//   docker run -d --rm --name mv-greenmail -p 3143:3143 -e GREENMAIL_OPTS='-Dgreenmail.setup.test.imap -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.auth.disabled' greenmail/standalone:2.1.3
+//   MV_TEST_IMAP=127.0.0.1:3143 npm test
+test('IMAP: Löschen auf dem Server – später alt genug, Markierte bleiben, nur Archiviertes', { skip: !process.env.MV_TEST_IMAP }, async () => {
+  const { ImapFlow } = await import('imapflow')
+  const [host, portStr] = String(process.env.MV_TEST_IMAP).split(':')
+  const user = `mv${Date.now()}@example.org`
+  const imap = { email: user, host, port: Number(portStr), security: 'none' as const, acceptAllCerts: false, user, password: 'x' }
+  const client = new ImapFlow({ host, port: Number(portStr), secure: false, doSTARTTLS: false, auth: { user, pass: 'x' }, logger: false })
+  await client.connect()
+  const old = new Date('2020-03-03T10:00:00Z')
+  const noId = Buffer.from('From: a@example.org\r\nTo: b@example.org\r\nSubject: ohne ID\r\nDate: Tue, 03 Mar 2020 10:00:00 +0000\r\n\r\nkeine Message-ID\r\n')
+  await client.append('INBOX', mail(21), ['\\Seen'], old) // A: alt, gelesen -> wird gelöscht
+  await client.append('INBOX', mail(22), ['\\Seen', '\\Flagged'], old) // B: alt, markiert -> bleibt
+  await client.append('INBOX', mail(23, { date: new Date().toUTCString() }), ['\\Seen'], new Date()) // C: neu -> bleibt
+  await client.append('INBOX', mail(24), [], old) // E: alt, ungelesen, wird nicht archiviert -> bleibt
+  await client.append('INBOX', noId, ['\\Seen'], old) // G: alt, ohne Message-ID -> Inhaltsvergleich, wird gelöscht
+
+  const archive = new Archive(tmp())
+  const jobs = new JobRunner(archive, () => undefined)
+  const cfg: ArchiveProfileConfig = {
+    type: 'imap', imap, folders: { mode: 'all', excludeSpecial: true, selected: [] },
+    filter: { includeUnread: false, olderThan: { kind: 'none' } }, targetFolderName: 'IMAP',
+    deleteFromSource: { enabled: false, olderThanDays: 30 }
+  }
+  const id = archive.store.saveProfile({ kind: 'archive', name: 'IMAP', config: cfg })
+  assert.equal(await jobs.runArchiveProfile(archive.store.profile(id)!), 'success')
+  assert.equal(archive.store.stats().messages, 4, 'A, B, C, G archiviert; E (ungelesen) nicht')
+
+  await client.append('INBOX', mail(25), ['\\Seen'], old) // H: kommt nach dem ersten Lauf -> wird im zweiten Lauf archiviert und gelöscht
+  archive.store.saveProfile({ id, kind: 'archive', name: 'IMAP', config: { ...cfg, deleteFromSource: { enabled: true, olderThanDays: 30 } } })
+  assert.equal(await jobs.runArchiveProfile(archive.store.profile(id)!), 'success')
+  assert.equal(archive.store.stats().messages, 5)
+
+  const left: string[] = []
+  await client.mailboxOpen('INBOX')
+  for await (const m of client.fetch('1:*', { envelope: true })) left.push(m.envelope?.subject ?? '')
+  await client.logout()
+  assert.deepEqual(left.sort(), ['Testnachricht 22', 'Testnachricht 23', 'Testnachricht 24'], 'übrig: markiert (B), neu (C), nicht archiviert (E)')
+  archive.close()
+})
