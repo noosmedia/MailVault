@@ -226,7 +226,7 @@ export class JobRunner {
           }
           const prepared = await prepareMessage(m.raw, folderId, exts, m.date)
           if (cut !== null && m.date === undefined && prepared.date >= cut) continue
-          if (!inTx) store.db.exec('BEGIN')
+          if (!inTx) store.db.exec('BEGIN IMMEDIATE')
           if (store.addMessage(prepared)) {
             inTx++
             count()

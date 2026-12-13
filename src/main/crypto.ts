@@ -104,6 +104,19 @@ export class KeyStore {
     return this.unwrap(password) !== null
   }
 
+  // The unlocked master key, for the Sendma plugin (which keeps it encrypted with Sendma's own key).
+  exportKey(): Buffer {
+    return Buffer.from(this.requireKey())
+  }
+
+  // Unlocks with a master key handed over earlier (Sendma plugin). The key must belong to this key
+  // file (same key id); after a password change the key id changes and the old key is refused.
+  useKey(key: Buffer, keyId: string | undefined): boolean {
+    if (key.length !== 32 || !keyId || keyId !== this.file.id) return false
+    this.key = Buffer.from(key)
+    return true
+  }
+
   private unwrap(password: string): Buffer | null {
     if (!this.file.protected) return this.key
     try {

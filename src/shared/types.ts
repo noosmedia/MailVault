@@ -60,14 +60,15 @@ export type DateRange =
   | { kind: 'between'; from: number; to: number }
 
 // A mail program that can be connected to MailVault (Verwaltung → Mailprogramme).
+// A mail program into which MailVault can install its plugin (Verwaltung → Mailprogramme).
 export interface MailClientInfo {
   id: string
   name: string
-  installed: boolean
-  connected: boolean
-  connectionFile: string | null
-  port: number
-  running: boolean
+  installed: boolean // the mail program is set up on this computer
+  pluginInstalled: boolean
+  pluginVersion: string | null
+  upToDate: boolean
+  pluginDir: string
 }
 
 export interface SearchQuery {

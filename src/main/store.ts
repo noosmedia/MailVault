@@ -6,7 +6,10 @@ import type { KeyStore } from './crypto'
 
 export const ROOT_FOLDER = 1
 
+// busy_timeout: the Sendma plugin may write to the same database (WAL, one writer at a time); a
+// writer waits for the other instead of failing at once.
 const SCHEMA = `
+PRAGMA busy_timeout = 15000;
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -127,8 +130,10 @@ export class Store {
     return s
   }
 
+  // IMMEDIATE takes the write lock at once, so a concurrent writer (Sendma plugin) cannot
+  // invalidate the transaction's snapshot between its first read and first write.
   tx<T>(fn: () => T): T {
-    this.db.exec('BEGIN')
+    this.db.exec('BEGIN IMMEDIATE')
     try {
       const r = fn()
       this.db.exec('COMMIT')

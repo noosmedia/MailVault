@@ -18,8 +18,11 @@ import { nextRunAfter, describeSchedule } from '../src/shared/schedule'
 import { buildHighlighter, splitMatches } from '../src/renderer/src/highlight'
 import { DEFAULT_UI, UiStore, zoomFactor } from '../src/main/ui'
 import { isRiskyAttachment, removeStaleTempFiles, removeTempFiles, writeTempFile } from '../src/main/safety'
-import { Connector } from '../src/main/connector'
-import { request as httpRequest } from 'node:http'
+import { installSendmaPlugin, refreshSendmaPlugin, sendmaStatus, uninstallSendmaPlugin } from '../src/main/sendmaPlugin'
+import * as sendmaPluginServer from '../src/sendma-plugin/server'
+import { accountFolder, accountKey, Vault, VaultError } from '../src/sendma-plugin/vault'
+import { DatabaseSync } from 'node:sqlite'
+import { createDecipheriv } from 'node:crypto'
 import { copyFileSync, renameSync, statSync } from 'node:fs'
 import { createServer } from 'node:net'
 import type { ArchiveProfileConfig, Profile, SearchQuery } from '../src/shared/types'
@@ -664,129 +667,218 @@ test('IMAP: Herkunft, nachtragen, verschobene und kopierte Mails ohne neuen Down
   archive.close()
 })
 
-test('Schnittstelle für Mailprogramme: Zugangsschutz, Sperre, Archivieren ohne Duplikate, Suche, Rohdaten', async () => {
-  const sendmaDir = tmp()
-  process.env.SENDMA_CONFIG = sendmaDir
-  const dir = tmp()
-  const archive = new Archive(dir)
-  let busy = false
-  let shown = 0
-  const c = new Connector({ archive, busy: () => busy, version: '9.9.9', launcher: '/pfad/MailVault.AppImage', showWindow: () => shown++ })
+
+// ---- MailVault-Plugin für Sendma ----
+
+function sendmaDecrypt(cfgDir: string, b64: string): string {
+  const key = readFileSync(join(cfgDir, 'secret.key')).subarray(0, 32)
+  const b = Buffer.from(b64, 'base64')
+  const d = createDecipheriv('aes-256-gcm', key, b.subarray(0, 12))
+  d.setAuthTag(b.subarray(12, 28))
+  return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8')
+}
+
+function fakePluginSource(version: string): string {
+  const src = tmp()
+  writeFileSync(join(src, 'plugin.json'), JSON.stringify({ id: 'mailvault', name: 'MailVault', version, server: 'server.mjs', client: 'client.js' }))
+  writeFileSync(join(src, 'server.mjs'), 'export function activate() {}')
+  writeFileSync(join(src, 'client.js'), 'export function activate() {}')
+  return src
+}
+
+test('Sendma-Plugin: Installieren, Schlüssel nur verschlüsselt, Kennwortwechsel, Entfernen', () => {
+  const cfg = tmp()
+  const old = process.env.SENDMA_CONFIG
+  process.env.SENDMA_CONFIG = cfg
   try {
-    assert.equal(c.list()[0].installed, true)
-    assert.equal(c.list()[0].connected, false)
-    await c.connect('sendma')
-    const file = join(sendmaDir, 'mailvault.json')
-    const info = JSON.parse(readFileSync(file, 'utf8')) as { url: string; token: string; launcher: string; apiVersion: number }
-    if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600, 'Verbindungsdatei nur für den Benutzer lesbar')
-    assert.equal(info.launcher, '/pfad/MailVault.AppImage')
-    assert.equal(info.apiVersion, 1)
-    assert.match(info.url, /^http:\/\/127\.0\.0\.1:\d+\/api\/v1$/)
-    const call = async (path: string, init: { method?: string; body?: unknown; token?: string } = {}): Promise<{ status: number; json: any; buf: Buffer }> => {
-      const r = await fetch(info.url + path, {
-        method: init.method ?? 'GET',
-        headers: { Authorization: `Bearer ${init.token ?? info.token}`, ...(init.body ? { 'Content-Type': 'application/json' } : {}) },
-        body: init.body ? JSON.stringify(init.body) : undefined
-      })
-      const buf = Buffer.from(await r.arrayBuffer())
-      let json: any = null
-      try { json = JSON.parse(buf.toString('utf8')) } catch { /* binary */ }
-      return { status: r.status, json, buf }
-    }
-    const raw = (path: string, headers: Record<string, string>): Promise<number> => new Promise((resolve, reject) => {
-      const u = new URL(info.url + path)
-      const req = httpRequest({ host: '127.0.0.1', port: u.port, path: u.pathname, headers }, (res) => { res.resume(); resolve(res.statusCode!) })
-      req.on('error', reject)
-      req.end()
-    })
+    const archive = new Archive(tmp())
+    archive.changePassword('geheim1')
+    assert.equal(sendmaStatus('2.0.0').pluginInstalled, false)
+    installSendmaPlugin(fakePluginSource('2.0.0'), archive, '2.0.0')
+    const st = sendmaStatus('2.0.0')
+    assert.equal(st.pluginInstalled, true)
+    assert.equal(st.pluginVersion, '2.0.0')
+    assert.equal(st.upToDate, true)
+    assert.ok(existsSync(join(cfg, 'plugins', 'mailvault', 'server.mjs')))
+    assert.deepEqual(readdirSync(join(cfg, 'plugins')), ['mailvault'], 'kein halbfertiger Ordner bleibt liegen')
+    const confFile = join(cfg, 'plugin-data', 'mailvault', 'config.json')
+    if (process.platform !== 'win32') assert.equal(statSync(confFile).mode & 0o077, 0, 'nur für den eigenen Benutzer lesbar')
+    const conf = JSON.parse(readFileSync(confFile, 'utf8'))
+    assert.equal(conf.dataDir, archive.dir)
+    assert.equal(conf.keyId, archive.keys.keyId)
+    const master = archive.keys.exportKey().toString('base64')
+    assert.ok(!readFileSync(confFile, 'utf8').includes(master), 'Schlüssel steht nicht im Klartext in der Datei')
+    assert.equal(sendmaDecrypt(cfg, conf.key), master, 'mit Sendmas Schlüssel lesbar')
 
-    // access protection
-    assert.equal((await call('/status', { token: 'falsch' })).status, 401)
-    assert.equal(await raw('/status', { Authorization: `Bearer ${info.token}`, Host: 'boese.example:80' }), 403, 'fremder Host (DNS-Rebinding)')
-    assert.equal(await raw('/status', { Authorization: `Bearer ${info.token}`, Origin: 'http://boese.example' }), 403, 'Aufruf aus einer Webseite')
-    const st = await call('/status')
-    assert.equal(st.status, 200)
-    assert.deepEqual([st.json.app, st.json.locked, st.json.version], ['MailVault', false, '9.9.9'])
-    assert.equal((await call('/show', { method: 'POST' })).status, 200)
-    assert.equal(shown, 1)
+    // Kennwort geändert → neuer Schlüssel wird nachgereicht
+    archive.changePassword('geheim2', 'geheim1')
+    refreshSendmaPlugin(fakePluginSource('2.0.0'), archive, '2.0.0')
+    const conf2 = JSON.parse(readFileSync(confFile, 'utf8'))
+    assert.equal(conf2.keyId, archive.keys.keyId)
+    assert.notEqual(conf2.keyId, conf.keyId)
+    assert.equal(sendmaDecrypt(cfg, conf2.key), archive.keys.exportKey().toString('base64'))
 
-    // archive from the mail program
-    const m1 = mail(1, { subject: 'Rechnung Fahrrad', attach: { name: 'beleg.txt', text: 'Belegtext' } })
-    const o1 = { account: 'Ich@Mail.Example', mailbox: 'INBOX', uidvalidity: 7, uid: 11 }
-    const r1 = await call('/archive', { method: 'POST', body: { raw: m1.toString('base64'), folder: ['ich@mail.example', 'INBOX'], origin: o1, serverSize: m1.length } })
-    assert.equal(r1.status, 200)
-    assert.equal(r1.json.created, true)
-    const id = r1.json.id as number
-    const again = await call('/archive', { method: 'POST', body: { raw: m1.toString('base64'), folder: ['ich@mail.example', 'INBOX'], origin: o1 } })
-    assert.deepEqual(again.json, { id, created: false }, 'gleiche Server-Mail nicht doppelt')
-    const copy = await call('/archive', { method: 'POST', body: { raw: m1.toString('base64'), folder: ['ich@mail.example', 'Projekte'], origin: { ...o1, mailbox: 'Projekte', uid: 3 } } })
-    assert.deepEqual(copy.json, { id, created: false }, 'gleicher Inhalt an anderer Stelle nicht doppelt')
-    assert.equal(archive.store.stats().messages, 1)
-    assert.equal(archive.store.originsOf(id).length, 2, 'beide Fundorte gemerkt')
-    assert.equal(archive.store.originsOf(id)[0].account, 'ich@mail.example', 'Konto in Kleinbuchstaben')
-    assert.equal(archive.store.folderPath(archive.store.messageRow(id)!.folder_id as number), 'Sendma/ich@mail.example/INBOX')
-    assert.equal((await call('/archive', { method: 'POST', body: { raw: '' } })).status, 400)
+    // neue MailVault-Version → Plugin wird aktualisiert, Einstellungen bleiben
+    writeFileSync(join(cfg, 'plugin-data', 'mailvault', 'settings.json'), '{"accounts":{}}')
+    refreshSendmaPlugin(fakePluginSource('2.1.0'), archive, '2.1.0')
+    assert.equal(sendmaStatus('2.1.0').pluginVersion, '2.1.0')
+    assert.ok(existsSync(join(cfg, 'plugin-data', 'mailvault', 'settings.json')))
 
-    // read
-    const tree = await call('/folders')
-    assert.equal(tree.status, 200)
-    assert.equal(tree.json.children[0].name, 'Sendma')
-    const list = await call(`/messages?folder=${archive.store.messageRow(id)!.folder_id}`)
-    assert.deepEqual(list.json.items.map((x: { id: number }) => x.id), [id])
-    const found = await call('/search', { method: 'POST', body: { text: 'Fahrrad', limit: 10 } })
-    assert.equal(found.json.total, 1)
-    assert.equal((await call('/search', { method: 'POST', body: { text: 'Gibtsnicht' } })).json.total, 0)
-    const detail = await call(`/messages/${id}`)
-    assert.equal(detail.json.subject, 'Rechnung Fahrrad')
-    assert.deepEqual(detail.json.origins.map((o: { mailbox: string }) => o.mailbox).sort(), ['INBOX', 'Projekte'])
-    const src = await call(`/messages/${id}/raw`)
-    assert.ok(src.buf.equals(m1), 'Rohdaten unverändert')
-    const att = await call(`/messages/${id}/attachments/0`)
-    assert.equal(att.buf.toString(), 'Belegtext')
-    assert.equal((await call('/messages/999999')).status, 404)
-    assert.equal((await call('/gibtsnicht')).status, 404)
-
-    // busy: no writes during an archiving job
-    busy = true
-    const b = await call('/archive', { method: 'POST', body: { raw: mail(2).toString('base64') } })
-    assert.equal(b.status, 409)
-    assert.equal(archive.store.stats().messages, 1)
-    busy = false
-
-    // renew key: old one stops working, the connection file has the new one
-    c.renewToken()
-    assert.equal((await call('/status')).status, 401)
-    const info2 = JSON.parse(readFileSync(file, 'utf8')) as { token: string }
-    assert.notEqual(info2.token, info.token)
-    info.token = info2.token
-    assert.equal((await call('/status')).status, 200)
-
-    // locked archive: only status and "show window"
-    archive.changePassword('geheim12')
+    uninstallSendmaPlugin()
+    assert.equal(sendmaStatus('2.1.0').pluginInstalled, false)
+    assert.ok(!existsSync(join(cfg, 'plugin-data', 'mailvault')), 'Schlüssel wird mit entfernt')
     archive.close()
-    const locked = new Archive(dir)
-    const c2 = new Connector({ archive: locked, busy: () => false, version: '9.9.9', launcher: '/x', showWindow: () => shown++ })
-    await c.stop()
-    await c2.start()
-    const info3 = JSON.parse(readFileSync(file, 'utf8')) as { url: string; token: string }
-    assert.equal(info3.token, info.token, 'Schlüssel bleibt nach Neustart gleich')
-    info.url = info3.url
-    assert.equal((await call('/status')).json.locked, true)
-    const l = await call('/folders')
-    assert.equal(l.status, 423)
-    assert.match(l.json.message, /gesperrt/)
-    assert.equal((await call('/show', { method: 'POST' })).status, 200)
-    assert.equal(shown, 2)
-
-    // disconnect: file gone, key invalid, interface stopped
-    await c2.disconnect('sendma')
-    assert.equal(existsSync(file), false)
-    assert.equal(c2.running, false)
-    assert.equal(c2.list()[0].connected, false)
-    locked.close()
   } finally {
-    await c.stop()
-    delete process.env.SENDMA_CONFIG
+    if (old === undefined) delete process.env.SENDMA_CONFIG
+    else process.env.SENDMA_CONFIG = old
   }
 })
 
+interface FakeRes { code: number; body: unknown }
+
+test('Sendma-Plugin: Archiv ohne laufendes MailVault öffnen, archivieren ohne Duplikate, zurücklegen, löschen nur mit Archivkopie', async () => {
+  const cfg = tmp()
+  const old = process.env.SENDMA_CONFIG
+  process.env.SENDMA_CONFIG = cfg
+  const archive = new Archive(tmp())
+  archive.changePassword('geheim1')
+  installSendmaPlugin(fakePluginSource('2.0.0'), archive, '2.0.0')
+  // MailVault ist „geschlossen“: das Plugin öffnet das Archiv selbst
+  archive.close()
+
+  // Sendmas Datenbank (nur die Spalten, die das Plugin liest)
+  const sdb = new DatabaseSync(':memory:')
+  sdb.exec(`CREATE TABLE accounts (id INTEGER PRIMARY KEY, email TEXT, username TEXT, imap_host TEXT, sort INTEGER DEFAULT 0);
+    CREATE TABLE folders (id INTEGER PRIMARY KEY, account_id INTEGER, path TEXT, delimiter TEXT, uidvalidity TEXT, special TEXT, noselect INTEGER DEFAULT 0);
+    CREATE TABLE messages (id INTEGER PRIMARY KEY, account_id INTEGER, folder_id INTEGER, uid INTEGER, size INTEGER, date INTEGER);`)
+  sdb.exec(`INSERT INTO accounts VALUES (1, 'ich@mail.example', 'Ich@Mail.Example', 'imap.mail.example', 0);
+    INSERT INTO folders VALUES (10, 1, 'INBOX', '/', '777', 'inbox', 0), (11, 1, 'Projekte/Alt', '/', '778', NULL, 0), (12, 1, 'Trash', '/', '779', 'trash', 0);`)
+  const day = 86400000
+  const raws = new Map<number, Buffer>()
+  const addMail = (id: number, folder: number, uid: number, ageDays: number, n: number): void => {
+    const raw = mail(n, { date: new Date(Date.now() - ageDays * day).toUTCString() })
+    raws.set(id, raw)
+    sdb.prepare('INSERT INTO messages VALUES (?, 1, ?, ?, ?, ?)').run(id, folder, uid, raw.length, Date.now() - ageDays * day)
+  }
+  addMail(1, 10, 1, 400, 501)
+  addMail(2, 11, 1, 800, 502)
+  addMail(3, 10, 2, 5, 503) // jung
+  addMail(4, 12, 1, 900, 504) // Papierkorb
+  const appended: { folderId: number; raw: Buffer }[] = []
+  const purged: number[] = []
+  const downloads: number[] = []
+  const uploadDir = tmp()
+  const events: string[] = []
+  const host = {
+    id: 'mailvault', dataDir: join(cfg, 'plugin-data', 'mailvault'), uploadDir, db: sdb,
+    account: () => ({
+      partBuffer: async (id: number) => { downloads.push(id); return raws.get(id)! },
+      appendToFolder: async (folderId: number, raw: Buffer) => { appended.push({ folderId, raw }) },
+      purge: async (ids: number[]) => { purged.push(...ids) }
+    }),
+    decrypt: (s: string) => sendmaDecrypt(cfg, s),
+    emit: (type: string) => { events.push(type) },
+    log: () => undefined,
+    saveToDownloads: (name: string) => join(uploadDir, name),
+    openFile: (name: string) => join(uploadDir, name)
+  }
+  const call = async (method: string, path: string, body: Record<string, unknown> = {}): Promise<FakeRes> => {
+    const out: FakeRes = { code: 0, body: null }
+    const [p, qs] = path.split('?')
+    await sendmaPluginServer.handle({ method } as never, {} as never, p, new URLSearchParams(qs ?? ''), {
+      json: (_r, data, code = 200) => { out.code = code; out.body = data },
+      fail: (_r, message, code = 400) => { out.code = code; out.body = { error: message } },
+      send: (_r, code, b) => { out.code = code; out.body = b },
+      readJson: async () => body
+    })
+    return out
+  }
+  await sendmaPluginServer.activate(host)
+  try {
+    const status = await call('GET', '/status')
+    assert.equal((status.body as { ready: boolean }).ready, true, 'Archiv ist ohne MailVault lesbar')
+
+    // „Jetzt archivieren“ zweimal: nur einmal im Archiv
+    let r = await sendmaPluginServer.archiveNow([1, 2], false)
+    assert.equal(r.archived, 2)
+    r = await sendmaPluginServer.archiveNow([1, 2], false)
+    assert.equal(r.archived, 0)
+    assert.equal(r.known, 2)
+    assert.deepEqual([...downloads].sort(), [1, 2], 'bereits archivierte Mails werden nicht noch einmal heruntergeladen')
+    assert.ok(events.includes('changed'))
+
+    // Ordner im Archiv wie bei MailVaults eigenen Profilen: Konto/Postfach-Pfad
+    const tree = (await call('GET', '/folders')).body as { children: { name: string; children: { name: string; children: { name: string }[] }[] }[] }
+    const acc = tree.children.find((c) => c.name === 'ich@mail.example')!
+    assert.ok(acc, 'Ordner nach der E-Mail-Adresse')
+    assert.deepEqual(acc.children.map((c) => c.name).sort(), ['INBOX', 'Projekte'])
+    assert.equal(acc.children.find((c) => c.name === 'Projekte')!.children[0].name, 'Alt')
+
+    // Suche und Lesen
+    const found = (await call('GET', '/search?q=Testnachricht 502')).body as { total: number; items: { id: number }[] }
+    assert.equal(found.total, 1)
+    const id502 = found.items[0].id
+    const detail = (await call('GET', `/messages/${id502}`)).body as { subject: string; origins: { account: string; mailbox: string }[] }
+    assert.equal(detail.subject, 'Testnachricht 502')
+    assert.deepEqual(detail.origins.map((o) => [o.account, o.mailbox]), [['ich@mail.example@imap.mail.example', 'Projekte/Alt']])
+
+    // Weiterleiten: Anhänge landen als Upload bei Sendma, Absender ist strukturiert
+    const comp = (await call('GET', `/messages/${id502}/compose`)).body as { from_addr: string; to: { address: string }[]; msgid: string; id: number }
+    assert.equal(comp.from_addr, 's502@example.org')
+    assert.equal(comp.to[0].address, 'me@example.org')
+    assert.equal(comp.msgid, 'm502@example.org')
+    assert.equal(comp.id, 0, 'keine Sendma-Nachricht wird als beantwortet markiert')
+
+    // Zurücklegen: ursprünglicher Ort ist bekannt
+    const info = (await call('POST', '/restore/info', { ids: [id502] })).body as { original: { folderId: number } | null }[]
+    assert.equal(info[0].original?.folderId, 11)
+    const res = (await call('POST', '/restore', { ids: [id502], mode: 'original' })).body as { restored: number }
+    assert.equal(res.restored, 1)
+    assert.equal(appended[0].folderId, 11)
+    assert.equal(hashRaw(appended[0].raw), hashRaw(raws.get(2)!), 'unverändert zurückgelegt')
+    // in einen gewählten Ordner
+    await call('POST', '/restore', { ids: [id502], mode: 'folder', folderId: 10 })
+    assert.equal(appended[1].folderId, 10)
+
+    // Automatisch nach Alter: älter als 300 Tage archivieren, älter als 600 Tage löschen
+    await call('PUT', '/settings', { accounts: { 1: { enabled: true, olderThanDays: 300, deleteAfterDays: 600 } } })
+    await sendmaPluginServer.autoArchive()
+    assert.ok(!downloads.includes(3), 'junge Mail bleibt')
+    assert.ok(!downloads.includes(4), 'Papierkorb wird nicht archiviert')
+    assert.deepEqual(purged, [], 'zurückgelegte Mail wird nicht wieder gelöscht, Mail 1 ist jünger als 600 Tage')
+    const st = (await call('GET', '/status')).body as { lastResult: string }
+    assert.match(st.lastResult, /0 archiviert/)
+
+    // „Archivieren und löschen“: nur mit Archivkopie
+    raws.set(5, mail(505))
+    sdb.prepare('INSERT INTO messages VALUES (5, 1, 10, 3, ?, ?)').run(raws.get(5)!.length, Date.now())
+    r = await sendmaPluginServer.archiveNow([5], true)
+    assert.equal(r.archived, 1)
+    assert.deepEqual(purged, [5])
+  } finally {
+    await sendmaPluginServer.deactivate()
+    if (old === undefined) delete process.env.SENDMA_CONFIG
+    else process.env.SENDMA_CONFIG = old
+  }
+})
+
+test('Sendma-Plugin: Konto mit eigenem MailVault-IMAP-Profil landet im Profilordner, falscher Schlüssel wird abgewiesen', () => {
+  const archive = new Archive(tmp())
+  const store = archive.store
+  const cfgImap = { type: 'imap', imap: { email: 'ich@mail.example', host: 'IMAP.mail.example', port: 993, security: 'tls', acceptAllCerts: false, user: 'ich@mail.example', password: 'x' }, folders: { mode: 'all' }, targetFolderName: 'Mein Postfach' } as unknown as ArchiveProfileConfig
+  store.saveProfile({ kind: 'archive', name: 'Profil 1', config: cfgImap })
+  const a = { id: 1, email: 'ich@mail.example', username: 'ich@mail.example', imap_host: 'imap.mail.example' }
+  assert.equal(accountKey(a), 'ich@mail.example@imap.mail.example')
+  const f = accountFolder(store, a)
+  assert.equal(store.folderPath(f), 'Mein Postfach')
+  const other = accountFolder(store, { ...a, email: 'du@mail.example', username: 'du@mail.example' })
+  assert.equal(store.folderPath(other), 'du@mail.example')
+
+  archive.changePassword('geheim1')
+  const keyId = archive.keys.keyId
+  archive.close()
+  const wrong = new Vault(() => ({ dataDir: archive.dir, keyId, key: Buffer.alloc(32, 7).toString('base64') }), (s) => s)
+  assert.throws(() => wrong.open(), (e: unknown) => e instanceof VaultError && e.code === 'key')
+  const stale = new Vault(() => ({ dataDir: archive.dir, keyId: 'alt', key: Buffer.alloc(32, 7).toString('base64') }), (s) => s)
+  assert.throws(() => stale.open(), (e: unknown) => e instanceof VaultError && e.code === 'key')
+})

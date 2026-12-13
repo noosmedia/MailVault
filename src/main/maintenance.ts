@@ -48,7 +48,7 @@ export async function rebuildIndex(archive: Archive, signal: AbortSignal, log: L
   const ids = store.allMessageIds()
   store.clearIndex()
   let i = 0
-  store.db.exec('BEGIN')
+  store.db.exec('BEGIN IMMEDIATE')
   try {
     for (const id of ids) {
       if (signal.aborted) throw new Error('Abgebrochen')
@@ -57,7 +57,7 @@ export async function rebuildIndex(archive: Archive, signal: AbortSignal, log: L
       i++
       if (i % 200 === 0) {
         store.db.exec('COMMIT')
-        store.db.exec('BEGIN')
+        store.db.exec('BEGIN IMMEDIATE')
       }
       if (i % 50 === 0 || i === ids.length) progress(i, ids.length, 'Indexiere')
     }

@@ -15,7 +15,7 @@ import { Archive } from './archive'
 import { ProfileQueue } from './queue'
 import { autodetect, PRESETS } from './autodetect'
 import { JobRunner } from './jobs'
-import { Connector } from './connector'
+import { installSendmaPlugin, refreshSendmaPlugin, sendmaStatus, uninstallSendmaPlugin } from './sendmaPlugin'
 import { compact, rebuildIndex, verifyIntegrity } from './maintenance'
 import { dataDir, launcherPath } from './paths'
 import { listDirFolders, outlookPstCandidates, windowsLiveMailDir } from './sources/files'
@@ -33,7 +33,6 @@ let jobs: JobRunner
 let queue: ProfileQueue
 let tray: Tray | null = null
 let ui: UiStore
-let connector: Connector
 let quitting = false
 let pendingProfileRun: number | null = null
 
@@ -193,12 +192,27 @@ function desktopShortcut(p: Profile): string {
   return file
 }
 
+// Plugin files for Sendma, built by tools/build-sendma-plugin.mjs (inside app.asar when packaged).
+function pluginSource(): string {
+  return join(app.getAppPath(), 'out', 'sendma-plugin')
+}
+
+// Keeps an installed Sendma plugin up to date (version, archive key) whenever the archive is open.
+function refreshPlugin(): void {
+  try {
+    refreshSendmaPlugin(pluginSource(), archive, app.getVersion())
+  } catch (e) {
+    console.error('Sendma-Plugin', e)
+  }
+}
+
 function registerIpc(): void {
   // ---- app / lock ----
   handle('app:status', () => ({ locked: !archive.isOpen, protected: archive.keys.isProtected, dataDir: archive.dir, version: app.getVersion() }))
   handle('app:unlock', (pw: string) => {
     const ok = archive.unlock(pw)
     if (ok) {
+      refreshPlugin()
       updateTray()
       startPendingProfile()
       queue.tick()
@@ -225,11 +239,18 @@ function registerIpc(): void {
   })
   handle('settings:userName', (name: string) => archive.store.setMeta('userName', name))
 
-  // ---- mail programs (local interface, see connector.ts) ----
-  handle('clients:list', () => connector.list())
-  handle('clients:connect', (id: string) => connector.connect(id))
-  handle('clients:disconnect', (id: string) => connector.disconnect(id))
-  handle('clients:renewToken', () => connector.renewToken())
+  // ---- mail programs: plugin for Sendma (see sendmaPlugin.ts) ----
+  handle('clients:list', () => [sendmaStatus(app.getVersion())])
+  handle('clients:install', (id: string) => {
+    if (id !== 'sendma') throw new Error('Unbekanntes Mailprogramm')
+    installSendmaPlugin(pluginSource(), archive, app.getVersion())
+    return [sendmaStatus(app.getVersion())]
+  })
+  handle('clients:uninstall', (id: string) => {
+    if (id !== 'sendma') throw new Error('Unbekanntes Mailprogramm')
+    uninstallSendmaPlugin()
+    return [sendmaStatus(app.getVersion())]
+  })
 
   // ---- appearance ----
   handle('ui:get', () => ui.get())
@@ -425,6 +446,7 @@ function registerIpc(): void {
     if (jobs.busy) throw new Error('Bitte warten, bis die laufende Aufgabe beendet ist')
     queue.clear()
     archive.restoreFrom(source)
+    refreshPlugin()
     updateTray()
     return { locked: !archive.isOpen }
   })
@@ -435,10 +457,12 @@ function registerIpc(): void {
   handle('password:set', (pw: string, current?: string) => {
     if (jobs.busy) throw new Error('Während eine Archivierung oder ein Export läuft, kann das Kennwort nicht geändert werden.')
     archive.changePassword(pw, current)
+    refreshPlugin()
   })
   handle('password:remove', (current: string) => {
     if (!archive.keys.verifyPassword(current)) throw new Error('Das aktuelle Kennwort ist falsch')
     archive.keys.removePassword()
+    refreshPlugin()
   })
 }
 
@@ -473,10 +497,9 @@ if (!gotLock) {
     queue = new ProfileQueue(archive, jobs, () => {
       if (jobs.busy) sendJobState()
     })
-    connector = new Connector({ archive, busy: () => jobs.busy, version: app.getVersion(), launcher: launcherPath(), showWindow })
     registerIpc()
     createWindow()
-    void connector.start().catch((e) => console.error(e))
+    refreshPlugin()
     updateTray()
     win!.webContents.once('did-finish-load', () => {
       startPendingProfile()
@@ -489,7 +512,6 @@ if (!gotLock) {
   })
   app.on('will-quit', () => {
     removeTempFiles()
-    void connector?.stop()
   })
   app.on('window-all-closed', () => {
     archive?.close()

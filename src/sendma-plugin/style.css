@@ -1,0 +1,27 @@
+/* MailVault plugin for Sendma – only what Sendma's own styles do not cover */
+.mv-tree .folder-item { gap: 6px; }
+.mv-tog, .mv-tog-sp { width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; }
+.mv-tog { border: 0; background: none; color: inherit; opacity: .6; cursor: pointer; padding: 0; border-radius: 5px; transform: rotate(-90deg); transition: transform .15s; }
+.mv-tog.open { transform: none; }
+.mv-tog:hover { opacity: 1; background: color-mix(in srgb, currentColor 12%, transparent); }
+html.side-collapsed .mv-tog, html.side-collapsed .mv-tog-sp { display: none; }
+.mv-note span { white-space: normal; line-height: 1.35; font-size: 12px; }
+.mv-search { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 160px; max-width: 340px; height: 32px; padding: 0 10px; border-radius: 10px;
+  background: color-mix(in srgb, currentColor 7%, transparent); border: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+.mv-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; font-size: 13px; }
+.mv-view .bulkbar { display: flex; align-items: center; gap: 8px; }
+.mv-view .bulkbar[hidden] { display: none; }
+.mv-big { font-size: 42px; opacity: .5; margin-bottom: 8px; }
+.mv-big svg { width: 56px; height: 56px; }
+.mv-restore { display: flex; flex-direction: column; gap: 10px; }
+.mv-opt { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.mv-opt input { margin-top: 3px; }
+.mv-opt span { display: flex; flex-direction: column; gap: 2px; }
+.mv-opt small { opacity: .7; }
+.mv-pick { display: flex; gap: 8px; padding-left: 26px; }
+.mv-pick select { flex: 1; min-width: 0; }
+.mv-rule { border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); padding-top: 6px; margin-top: 6px; }
+.mv-rule-body { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 10px; }
+.mv-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mv-num { width: 90px !important; height: 32px; }
+.mv-line input[type="checkbox"] { width: 17px; height: 17px; margin: 0 2px 0 0; accent-color: var(--accent-2); cursor: pointer; flex: none; }
