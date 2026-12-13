@@ -1,3 +1,4 @@
+import { DateTimeField, NumberField } from './Pickers'
 import { useEffect, useState } from 'react'
 import type { Schedule } from '@shared/types'
 import { describeSchedule, nextRunAfter } from '@shared/schedule'
@@ -52,7 +53,7 @@ export function ScheduleEditor({ value, onChange, label = 'Automatisch aktualisi
       <div className="col" style={{ paddingLeft: 24, opacity: on ? 1 : 0.55 }}>
         <label className="check">
           <input type="radio" disabled={!on} checked={value.kind === 'interval'} onChange={() => emit({ kind: 'interval' })} />Alle
-          <input type="number" min={1} style={{ width: 70 }} disabled={!on || value.kind !== 'interval'} value={amount}
+          <NumberField min={1} style={{ width: 70 }} disabled={!on || value.kind !== 'interval'} value={amount}
             onChange={(e) => { setAmount(Number(e.target.value)); emit({ amount: Number(e.target.value) }) }} />
           <select disabled={!on || value.kind !== 'interval'} value={unit} onChange={(e) => { setUnit(e.target.value as Unit); emit({ unit: e.target.value as Unit }) }}>
             <option value="minutes">Minuten</option>
@@ -67,8 +68,8 @@ export function ScheduleEditor({ value, onChange, label = 'Automatisch aktualisi
             <div className="row" style={{ flexWrap: 'wrap' }}>
               {times.map((t, i) => (
                 <span key={i} className="row" style={{ gap: 2 }}>
-                  <input type="time" disabled={!on} value={t} onChange={(e) => { const n = times.map((x, j) => (j === i ? e.target.value : x)); setTimes(n); emit({ times: n }) }} />
-                  {times.length > 1 && <button className="btn small" disabled={!on} title="Uhrzeit entfernen" onClick={() => { const n = times.filter((_, j) => j !== i); setTimes(n); emit({ times: n }) }}>×</button>}
+                  <DateTimeField time label="Uhrzeit" disabled={!on} value={t} onChange={(next) => { const n = times.map((x, j) => (j === i ? next : x)); setTimes(n); emit({ times: n }) }} />
+                  {times.length > 1 && <button className="btn small" disabled={!on} aria-label="Uhrzeit entfernen" data-tip="Uhrzeit entfernen" onClick={() => { const n = times.filter((_, j) => j !== i); setTimes(n); emit({ times: n }) }}>×</button>}
                 </span>
               ))}
               <button className="btn small" disabled={!on} onClick={() => { const n = [...times, '18:00']; setTimes(n); emit({ times: n }) }}>+ Uhrzeit</button>

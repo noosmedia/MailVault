@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { call } from '../api'
-import { Icon } from '../components/Icon'
+import { Brand } from '../components/Brand'
 
 export function AboutPage(): React.JSX.Element {
   const [st, setSt] = useState<{ version: string; dataDir: string } | null>(null)
@@ -10,7 +10,7 @@ export function AboutPage(): React.JSX.Element {
   return (
     <div className="page">
       <div className="intro">
-        <Icon name="archive" size={56} className="bigIcon" />
+        <Brand size={60} />
         <div>
           <h2 style={{ margin: '0 0 6px', fontWeight: 400 }}>MailVault {st?.version}</h2>
           <div>Portables E-Mail-Archiv für Windows, Linux und macOS – für den privaten Gebrauch.</div>

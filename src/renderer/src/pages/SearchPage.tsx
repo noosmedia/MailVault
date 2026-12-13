@@ -1,3 +1,4 @@
+import { DateTimeField, NumberField } from '../components/Pickers'
 import { useState } from 'react'
 import type { DateRange, SearchQuery } from '@shared/types'
 import { call } from '../api'
@@ -28,9 +29,9 @@ function RangeInput({ value, onChange }: { value: DateRange; onChange: (r: DateR
       </select>
       {value.kind === 'between' && (
         <>
-          <input type="date" value={iso(value.from)} onChange={(e) => onChange({ ...value, from: new Date(e.target.value).getTime() })} />
+          <DateTimeField label="Von" value={iso(value.from)} onChange={(next) => onChange({ ...value, from: new Date(next).getTime() })} />
           <span>bis</span>
-          <input type="date" value={iso(value.to)} onChange={(e) => onChange({ ...value, to: new Date(e.target.value).getTime() + DAY - 1 })} />
+          <DateTimeField label="Bis" value={iso(value.to)} onChange={(next) => onChange({ ...value, to: new Date(next).getTime() + DAY - 1 })} />
         </>
       )}
     </div>
@@ -102,8 +103,8 @@ export function SearchPage({ folderId, initial }: { folderId?: number; initial?:
               <option value="atMost">Höchstens</option>
               <option value="between">Zwischen</option>
             </select>
-            {(size.kind === 'atLeast' || size.kind === 'atMost') && <><input type="number" min={0} style={{ width: 90 }} value={size.kb} onChange={(e) => set({ size: { ...size, kb: Number(e.target.value) } })} /> KB</>}
-            {size.kind === 'between' && <><input type="number" min={0} style={{ width: 90 }} value={size.minKb} onChange={(e) => set({ size: { ...size, minKb: Number(e.target.value) } })} /> und <input type="number" min={0} style={{ width: 90 }} value={size.maxKb} onChange={(e) => set({ size: { ...size, maxKb: Number(e.target.value) } })} /> KB</>}
+            {(size.kind === 'atLeast' || size.kind === 'atMost') && <><NumberField min={0} style={{ width: 90 }} value={size.kb} onChange={(e) => set({ size: { ...size, kb: Number(e.target.value) } })} /> KB</>}
+            {size.kind === 'between' && <><NumberField min={0} style={{ width: 90 }} value={size.minKb} onChange={(e) => set({ size: { ...size, minKb: Number(e.target.value) } })} /> und <NumberField min={0} style={{ width: 90 }} value={size.maxKb} onChange={(e) => set({ size: { ...size, maxKb: Number(e.target.value) } })} /> KB</>}
           </div>
           <label>Wichtigkeit:</label>
           <div className="row" style={{ gap: 18 }}>

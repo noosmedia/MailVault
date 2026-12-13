@@ -16,7 +16,7 @@ import { readPop3 } from '../src/main/sources/pop3'
 import { ProfileQueue } from '../src/main/queue'
 import { nextRunAfter, describeSchedule } from '../src/shared/schedule'
 import { buildHighlighter, splitMatches } from '../src/renderer/src/highlight'
-import { UiStore } from '../src/main/ui'
+import { DEFAULT_UI, UiStore, zoomFactor } from '../src/main/ui'
 import { isRiskyAttachment, removeStaleTempFiles, removeTempFiles, writeTempFile } from '../src/main/safety'
 import { copyFileSync, renameSync, statSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -307,6 +307,39 @@ test('Hervorhebung: wie die Suche – Akzente egal, ganze Wörter, Präfix, Phra
   assert.deepEqual(hits('"neue adresse"', 'Unsere neue  Adresse ab Mai, neue Nummer'), ['neue  Adresse'])
   assert.deepEqual(hits('a.b (c)', 'a.b (c) x'), ['a.b', 'c'], 'Sonderzeichen werden nicht als Regex gelesen')
   assert.equal(buildHighlighter('  '), null)
+})
+
+test('Ansichtsgröße: 100 Prozent entsprechen der bisherigen 90-Prozent-Ansicht', () => {
+  assert.equal(zoomFactor(DEFAULT_UI.scale), 0.9)
+  assert.deepEqual(([80, 90, 100, 110, 120] as const).map(zoomFactor), [0.72, 0.81, 0.9, 0.99, 1.08])
+})
+
+test('Ansichtsgröße: alte Einstellungen, Neustart und ungültige Werte', () => {
+  const dir = tmp()
+  const file = join(dir, 'ui.json')
+  writeFileSync(file, JSON.stringify({ theme: 'dark', sidebarWidth: 315 }))
+  const ui = new UiStore(dir)
+  assert.equal(ui.get().scale, 100)
+  for (const scale of [80, 90, 100, 110, 120] as const) {
+    ui.set({ scale })
+    const saved = new UiStore(dir).get()
+    assert.equal(saved.scale, scale)
+    assert.equal(saved.theme, 'dark')
+    assert.equal(saved.sidebarWidth, 315)
+  }
+  assert.equal(ui.set(JSON.parse('{"scale":0}')).scale, 100)
+  writeFileSync(file, JSON.stringify({ scale: 9999 }))
+  assert.equal(ui.get().scale, 100)
+})
+
+test('Hintergrundauswahl bleibt nach Akzentwechsel und Neustart erhalten', () => {
+  const dir = tmp()
+  const ui = new UiStore(dir)
+  for (const heroMode of ['gradient', 'waves', 'particles', 'aurora', 'default'] as const) {
+    ui.set({ heroMode })
+    ui.set({ accent: '#4b5563' })
+    assert.equal(new UiStore(dir).get().heroMode, heroMode)
+  }
 })
 
 test('Darstellung: ui.json mit Standardwerten, Prüfung, Hintergrundbild', () => {

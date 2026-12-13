@@ -1,3 +1,4 @@
+import { DateTimeField, NumberField } from '../components/Pickers'
 import { useEffect, useState } from 'react'
 import type { JobResult, Profile, ResultStatus } from '@shared/types'
 import { call, fmtDate, fmtNum, STATUS_LABEL } from '../api'
@@ -56,7 +57,7 @@ export function ResultsPage({ profileId }: { profileId?: number }): React.JSX.El
       <div className="section">Ergebnisse aufbewahren</div>
       <div className="row" style={{ paddingLeft: 24 }}>
         <span>Ergebnisse mindestens aufbewahren:</span>
-        <input type="number" min={1} style={{ width: 70 }} value={retention} onChange={(e) => setRetention(Number(e.target.value))} onBlur={() => void call('results:retention', Math.max(1, retention))} />
+        <NumberField min={1} style={{ width: 70 }} value={retention} onChange={(e) => setRetention(Number(e.target.value))} onBlur={() => void call('results:retention', Math.max(1, retention))} />
         <span>Tage</span>
       </div>
       <div className="section">Letzte Ergebnisse</div>
@@ -68,9 +69,9 @@ export function ResultsPage({ profileId }: { profileId?: number }): React.JSX.El
           <option value="all">Alle</option>
           <option value="custom">Benutzerdefiniert</option>
         </select>
-        <input type="date" disabled={range !== 'custom'} value={iso(from)} onChange={(e) => setFrom(new Date(e.target.value).getTime())} />
+        <DateTimeField label="Von" disabled={range !== 'custom'} value={iso(from)} onChange={(next) => setFrom(new Date(next).getTime())} />
         <span>bis</span>
-        <input type="date" disabled={range !== 'custom'} value={iso(to)} onChange={(e) => setTo(new Date(e.target.value).getTime())} />
+        <DateTimeField label="Bis" disabled={range !== 'custom'} value={iso(to)} onChange={(next) => setTo(new Date(next).getTime())} />
         <select value={profile ?? ''} onChange={(e) => setProfile(e.target.value ? Number(e.target.value) : null)}>
           <option value="">Alle Profile</option>
           {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}

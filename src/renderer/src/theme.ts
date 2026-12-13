@@ -40,12 +40,16 @@ export function applyUi(ui: UiSettings): void {
   root.dataset.theme = dark ? 'dark' : 'light'
   const [h, s, l] = hexToHsl(ui.accent)
   const set = (k: string, v: string): void => root.style.setProperty(k, v)
-  set('--accent', ui.accent)
-  set('--accent-dark', hsl(h, s, l - 12))
-  set('--accent-light', hsl(h, s, l + 16))
-  set('--accent-alt', hsl(h + 40, s, l + 8))
-  set('--accent-soft', dark ? hsl(h, Math.min(s, 45), 24) : hsl(h, Math.min(s, 60), 92))
-  set('--accent-text', dark ? hsl(h, Math.min(s, 70), 68) : hsl(h, s, l - 10))
-  set('--sel', dark ? hsl(h, s, Math.min(l, 40)) : ui.accent)
+  // Keep white labels readable even with a very light custom color.
+  const tone = Math.max(26, Math.min(l, 46))
+  set('--accent', `oklch(from ${hsl(h, s, tone)} min(l, .54) c h)`)
+  set('--accent-dark', 'oklch(from var(--accent) calc(l - .07) c h)')
+  set('--accent-light', hsl(h, s, 60))
+  set('--accent-alt', hsl(h + 42, s, 52))
+  set('--accent-soft', hsl(h, Math.min(s, 55), dark ? 22 : 94))
+  set('--accent-text', `oklch(from var(--accent) ${dark ? '.8' : '.46'} c h)`)
+  set('--spark', hsl(h - 16, Math.min(93, s + 15), 68))
+  set('--night', hsl(h + 18, Math.min(s, 58), 15))
+  set('--land-hue', `${Math.round(h - 196)}deg`)
   set('--sidebar-w', `${ui.sidebarWidth}px`)
 }

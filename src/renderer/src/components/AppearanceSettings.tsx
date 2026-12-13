@@ -1,9 +1,10 @@
-import type { UiSettings } from '@shared/types'
+import { UI_SCALES, type HeroMode, type UiSettings } from '@shared/types'
 import { call } from '../api'
 import { useApp } from '../state'
 import { ACCENTS } from '../theme'
 import { guard } from './Dialog'
-import { HERO_MODES, HeroBackground, useHeroImage } from './HeroBackground'
+import { HERO_MODES, HeroBackground } from './HeroBackground'
+import { ColorField } from './Pickers'
 import { Icon } from './Icon'
 
 const THEMES: { v: UiSettings['theme']; label: string }[] = [
@@ -13,11 +14,14 @@ const THEMES: { v: UiSettings['theme']; label: string }[] = [
 ]
 
 export function AppearanceSettings(): React.JSX.Element {
-  const { ui, updateUi, setUi } = useApp()
-  const image = useHeroImage(ui.heroImage)
-  const choice = (key: string, label: string, on: boolean, preview: React.ReactNode, onClick: () => void): React.JSX.Element => (
-    <button key={key} className={`heroChoice${on ? ' on' : ''}`} onClick={onClick}>
-      <div className="pv">{preview}</div>
+  const { ui, heroImageUrl, updateUi, setUi, go } = useApp()
+  const choice = (mode: HeroMode, label: string): React.JSX.Element => (
+    <button key={mode} type="button" className="heroChoice" aria-pressed={ui.heroMode === mode}
+      onClick={() => void guard(() => updateUi({ heroMode: mode }))}>
+      <div className="pv">
+        <HeroBackground mode={mode} image={heroImageUrl} accent={ui.accent} />
+        {ui.heroMode === mode && <span className="heroCheck"><Icon name="check" size={16} /></span>}
+      </div>
       <div className="lbl">{label}</div>
     </button>
   )
@@ -34,22 +38,30 @@ export function AppearanceSettings(): React.JSX.Element {
                 <label key={t.v} className="check"><input type="radio" checked={ui.theme === t.v} onChange={() => void updateUi({ theme: t.v })} />{t.label}</label>
               ))}
             </div>
+            <label id="scaleLabel">Ansichtsgröße:</label>
+            <div className="scaleChoice" role="group" aria-labelledby="scaleLabel">
+              {UI_SCALES.map((scale) => (
+                <button key={scale} type="button" aria-pressed={scale === ui.scale} onClick={() => void updateUi({ scale })}>
+                  {scale} %
+                </button>
+              ))}
+            </div>
             <label>Akzentfarbe:</label>
             <div className="swatches">
               {ACCENTS.map((a) => (
-                <button key={a.hex} className={`swatch${ui.accent.toLowerCase() === a.hex ? ' on' : ''}`} style={{ background: a.hex }} title={a.name} onClick={() => void updateUi({ accent: a.hex })} />
+                <button key={a.hex} className={`swatch${ui.accent.toLowerCase() === a.hex ? ' on' : ''}`} style={{ background: a.hex }} data-tip={a.name} aria-label={a.name} onClick={() => void updateUi({ accent: a.hex })} />
               ))}
-              <label className="check small" title="Eigene Farbe wählen">
-                <input type="color" value={ui.accent} onChange={(e) => void updateUi({ accent: e.target.value })} style={{ width: 34, height: 26, padding: 0, border: 'none', background: 'none' }} />
-                Eigene Farbe
-              </label>
+              <ColorField value={ui.accent} onChange={(accent) => void updateUi({ accent })} />
             </div>
           </div>
           <div className="col">
-            <span>Hintergrund der Startseite (die Varianten passen sich der Akzentfarbe an):</span>
-            <div className="heroChoices">
-              {HERO_MODES.map((m) => choice(m.mode, m.label, ui.heroMode === m.mode, <HeroBackground mode={m.mode} accent={ui.accent} />, () => void updateUi({ heroMode: m.mode })))}
-              {ui.heroImage && image && choice('image', 'Eigenes Bild', ui.heroMode === 'image', <HeroBackground mode="image" image={image} accent={ui.accent} />, () => void updateUi({ heroMode: 'image' }))}
+            <div className="row heroHeading">
+              <span id="backgroundTitle">Hintergrund für Startseite und Archivspalte</span>
+              <button type="button" className="link small" onClick={() => go({ kind: 'start' })}>Startseite ansehen</button>
+            </div>
+            <div className="heroChoices" role="group" aria-labelledby="backgroundTitle">
+              {HERO_MODES.map(m => choice(m.mode, m.label))}
+              {ui.heroImage && heroImageUrl && choice('image', 'Eigenes Bild')}
             </div>
             <div className="row">
               <button className="btn" onClick={() => void guard(async () => {

@@ -1,3 +1,4 @@
+import { NumberField } from './Pickers'
 import { useState } from 'react'
 import type { ImapConfig, Pop3Config } from '@shared/types'
 import { call } from '../api'
@@ -29,10 +30,10 @@ export function ServerForm<T extends Cfg>({ kind, cfg, onChange, showToken, note
       <div className="row">
         <input type="text" className="grow" value={cfg.host} onChange={(e) => set({ host: e.target.value } as Partial<T>)} />
         <span>Port</span>
-        <input type="number" style={{ width: 70 }} value={cfg.port} onChange={(e) => set({ port: Number(e.target.value) } as Partial<T>)} />
+        <NumberField style={{ width: 70 }} value={cfg.port} onChange={(e) => set({ port: Number(e.target.value) } as Partial<T>)} />
       </div>
       <label>Zugriff via:</label>
-      <div className="row">
+      <div className="serverAccess">
         <select value={cfg.security} onChange={(e) => {
           const s = SECURITY[kind].find((x) => x.v === e.target.value)!
           set({ security: s.v, port: s.port } as Partial<T>)

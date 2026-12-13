@@ -1,3 +1,4 @@
+import { DateTimeField, NumberField } from './Pickers'
 import { useEffect, useState } from 'react'
 import type { ArchiveProfileConfig, ArchiveSourceType, AutodetectResult, DiscoveredProfile, Profile, Schedule, SourceFolder } from '@shared/types'
 import { REFRESHABLE } from '@shared/schedule'
@@ -229,13 +230,13 @@ export function ArchiveWizard({ start, existing, onClose }: { start?: ArchiveSta
             <label className="check"><input type="checkbox" checked={olderThan.kind !== 'none'} onChange={(e) => set({ filter: { ...cfg.filter, olderThan: e.target.checked ? { kind: 'period', amount: 1, unit: 'months' } : { kind: 'none' } } })} />Nur E-Mails archivieren, die älter sind als</label>
             {olderThan.kind !== 'none' && (
               <div className="col" style={{ paddingLeft: 24 }}>
-                <label className="check">
-                  <input type="radio" checked={olderThan.kind === 'date'} onChange={() => set({ filter: { ...cfg.filter, olderThan: { kind: 'date', date: Date.now() } } })} />Datum:
-                  <input type="date" disabled={olderThan.kind !== 'date'} value={new Date(olderThan.kind === 'date' ? olderThan.date : Date.now()).toISOString().slice(0, 10)} onChange={(e) => set({ filter: { ...cfg.filter, olderThan: { kind: 'date', date: new Date(e.target.value).getTime() } } })} />
-                </label>
+                <div className="row">
+                  <label className="check"><input type="radio" checked={olderThan.kind === 'date'} onChange={() => set({ filter: { ...cfg.filter, olderThan: { kind: 'date', date: Date.now() } } })} />Datum:</label>
+                  <DateTimeField label="Archivieren vor" disabled={olderThan.kind !== 'date'} value={new Date(olderThan.kind === 'date' ? olderThan.date : Date.now()).toISOString().slice(0, 10)} onChange={(next) => set({ filter: { ...cfg.filter, olderThan: { kind: 'date', date: new Date(next).getTime() } } })} />
+                </div>
                 <label className="check">
                   <input type="radio" checked={olderThan.kind === 'period'} onChange={() => set({ filter: { ...cfg.filter, olderThan: { kind: 'period', amount: 1, unit: 'months' } } })} />Zeitraum:
-                  <input type="number" min={1} style={{ width: 60 }} disabled={olderThan.kind !== 'period'} value={olderThan.kind === 'period' ? olderThan.amount : 1} onChange={(e) => olderThan.kind === 'period' && set({ filter: { ...cfg.filter, olderThan: { ...olderThan, amount: Number(e.target.value) } } })} />
+                  <NumberField min={1} style={{ width: 60 }} disabled={olderThan.kind !== 'period'} value={olderThan.kind === 'period' ? olderThan.amount : 1} onChange={(e) => olderThan.kind === 'period' && set({ filter: { ...cfg.filter, olderThan: { ...olderThan, amount: Number(e.target.value) } } })} />
                   <select disabled={olderThan.kind !== 'period'} value={olderThan.kind === 'period' ? olderThan.unit : 'months'} onChange={(e) => olderThan.kind === 'period' && set({ filter: { ...cfg.filter, olderThan: { ...olderThan, unit: e.target.value as 'days' } } })}>
                     <option value="days">Tage</option><option value="months">Monate</option><option value="years">Jahre</option>
                   </select>
@@ -249,7 +250,7 @@ export function ArchiveWizard({ start, existing, onClose }: { start?: ArchiveSta
               <label className="check">
                 <input type="checkbox" checked={cfg.deleteFromSource.enabled} onChange={(e) => set({ deleteFromSource: { ...cfg.deleteFromSource!, enabled: e.target.checked } })} />
                 Archivierte E-Mails im Postfach löschen, wenn älter als
-                <input type="number" min={0} style={{ width: 70 }} value={cfg.deleteFromSource.olderThanDays} onChange={(e) => set({ deleteFromSource: { ...cfg.deleteFromSource!, olderThanDays: Number(e.target.value) } })} /> Tage
+                <NumberField min={0} style={{ width: 70 }} value={cfg.deleteFromSource.olderThanDays} onChange={(e) => set({ deleteFromSource: { ...cfg.deleteFromSource!, olderThanDays: Number(e.target.value) } })} /> Tage
               </label>
               {cfg.deleteFromSource.enabled && <p className="small warn">Achtung: Die E-Mails werden nach erfolgreicher Archivierung unwiderruflich vom Server entfernt.</p>}
             </>

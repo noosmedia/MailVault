@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>MailVault</title>
+  <defs>
+    <linearGradient id="night" x2=".44" y2="1">
+      <stop stop-color="#124977"/>
+      <stop offset=".54" stop-color="#0b2649"/>
+      <stop offset="1" stop-color="#08172f"/>
+    </linearGradient>
+    <linearGradient id="rim" x2=".25" y2="1">
+      <stop stop-color="#73ccff"/>
+      <stop offset=".53" stop-color="#245485"/>
+      <stop offset="1" stop-color="#203552"/>
+    </linearGradient>
+    <linearGradient id="ice" x2=".28" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".52" stop-color="#f0fcff"/>
+      <stop offset="1" stop-color="#a7dbff"/>
+    </linearGradient>
+    <linearGradient id="blue" x1="0" y1="0" x2=".75" y2="1">
+      <stop stop-color="#55ccff"/>
+      <stop offset=".5" stop-color="#378eff"/>
+      <stop offset="1" stop-color="#2451cc"/>
+    </linearGradient>
+    <linearGradient id="aqua" x1="1" y1="0" x2=".3" y2="1">
+      <stop stop-color="#83ffe5"/>
+      <stop offset=".5" stop-color="#20e2da"/>
+      <stop offset="1" stop-color="#00addb"/>
+    </linearGradient>
+    <clipPath id="shield">
+      <path d="M81 153L256 297L431 153V222C431 320 348 382 256 421C164 382 81 320 81 222Z"/>
+    </clipPath>
+  </defs>
+  <rect x="11" y="11" width="490" height="490" rx="120" fill="url(#night)" stroke="url(#rim)" stroke-width="6"/>
+  <!-- The V-shaped fold leaves the keyhole in the navy negative space. -->
+  <path fill="url(#ice)" d="M101 127Q108 108 131 108H381Q404 108 411 127L280 236L274 204A34 34 0 1 0 238 204L232 236Z"/>
+  <g clip-path="url(#shield)">
+    <path fill="url(#blue)" d="M81 153H431V421H81Z"/>
+    <path fill="#123dba" opacity=".58" d="M256 297L134 362L208 416L298 322Z"/>
+    <path fill="url(#aqua)" d="M431 153L102 424H431Z"/>
+  </g>
+</svg>

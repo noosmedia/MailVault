@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ExportTargetType, FolderNode, JobProgress, SearchFolder, SearchQuery, UiSettings } from '@shared/types'
 import { call, onJobProgress } from './api'
 import { applyUi } from './theme'
+import { Brand } from './components/Brand'
 import { ContextMenuHost } from './components/ContextMenu'
 import { ExportWizard, type ExportStart } from './components/ExportWizard'
-import { Icon } from './components/Icon'
+import { useHeroImage } from './components/HeroBackground'
 import { MessageBrowser, type Loader } from './components/MessageBrowser'
 import { BackupDialog, PasswordDialog } from './components/SecurityDialogs'
+import { TooltipHost } from './components/TooltipHost'
 import { Sidebar } from './components/Sidebar'
 import { AboutPage } from './pages/AboutPage'
 import { AdminPage } from './pages/AdminPage'
@@ -31,7 +33,7 @@ function LockScreen({ onUnlocked }: { onUnlocked: () => void }): React.JSX.Eleme
         if (ok) onUnlocked()
         else setErr('Das Kennwort ist falsch.')
       }}>
-        <div className="row"><Icon name="lock" size={34} /><h2 style={{ margin: 0, fontWeight: 400 }}>MailVault ist geschützt</h2></div>
+        <div className="row"><Brand /><h2 style={{ margin: 0, fontWeight: 400 }}>MailVault ist geschützt</h2></div>
         <span>Bitte geben Sie das Kennwort für Ihr Archiv ein.</span>
         <input type="password" autoFocus value={pw} onChange={(e) => { setPw(e.target.value); setErr('') }} />
         {err && <span className="error">{err}</span>}
@@ -71,16 +73,17 @@ function SearchResults({ query, keyId }: { query: SearchQuery; keyId: string }):
 function Splitter({ width, onDone }: { width: number; onDone: (w: number) => void }): React.JSX.Element {
   const [dragging, setDragging] = useState(false)
   return (
-    <div className={`splitter${dragging ? ' dragging' : ''}`} title="Ziehen, um die Archivspalte zu verbreitern (Doppelklick: Standardbreite)"
+    <div className={`splitter${dragging ? ' dragging' : ''}`} data-tip="Ziehen, um die Archivspalte zu verbreitern (Doppelklick: Standardbreite)"
       onDoubleClick={() => { document.documentElement.style.setProperty('--sidebar-w', '270px'); onDone(270) }}
       onMouseDown={(e) => {
         e.preventDefault()
         const startX = e.clientX
+        const initial = e.currentTarget.offsetLeft
         let w = width
         setDragging(true)
         document.body.classList.add('resizing')
         const move = (ev: MouseEvent): void => {
-          w = Math.min(700, window.innerWidth - 640, Math.max(200, width + ev.clientX - startX))
+          w = Math.max(200, Math.min(700, window.innerWidth - 640, initial + ev.clientX - startX))
           document.documentElement.style.setProperty('--sidebar-w', `${w}px`)
         }
         const up = (): void => {
@@ -169,13 +172,15 @@ export function App(): React.JSX.Element {
     return () => window.removeEventListener('keydown', k)
   }, [refresh])
 
+  // Read a custom picture once for the banner, navigation and settings preview.
+  const heroImageUrl = useHeroImage(status && !status.locked && ui && (ui.heroMode === 'image' || view.kind === 'admin') ? ui.heroImage : null)
   const ctx = useMemo<AppCtx>(() => ({
     view, go: setView, tree, searchFolders, refresh, tick, job,
     startExport: (folderIds: number[], type: ExportTargetType, preset?: string) => setExportStart({ type, preset, folderIds, adhoc: true }),
     openPassword: () => setPwDlg(true),
     openBackup: () => setBackupDlg(true),
-    ui: ui!, updateUi, setUi
-  }), [view, tree, searchFolders, refresh, tick, job, ui, updateUi, setUi])
+    ui: ui!, heroImageUrl, updateUi, setUi
+  }), [view, tree, searchFolders, refresh, tick, job, ui, heroImageUrl, updateUi, setUi])
 
   if (!status || !ui) return <div className="empty">Starte…</div>
   if (status.locked) return <LockScreen onUnlocked={() => setStatus({ locked: false })} />
@@ -211,16 +216,17 @@ export function App(): React.JSX.Element {
         <Sidebar />
         <Splitter width={ui.sidebarWidth} onDone={(w) => void updateUi({ sidebarWidth: w })} />
         <main className="main">
-          <div className="paneTitle"><span>{title}</span>{job?.running && !jobVisible && <button className="link" style={{ color: '#fff', fontSize: 12 }} onClick={() => setJobVisible(true)}>⏳ {job.name}</button>}</div>
+          <div className="paneTitle"><span>{title}</span>{job?.running && !jobVisible && <button className="link small" onClick={() => setJobVisible(true)}>⏳ {job.name}</button>}</div>
           <div className="mainBody">{body}</div>
         </main>
-        <div className="statusbar"><span>MailVault</span><span>{job?.running ? `${job.name}: ${job.phase}` : ''}</span></div>
+        <div className="statusbar"><span className="row"><Brand size={16} />MailVault</span><span>{job?.running ? `${job.name}: ${job.phase}` : ''}</span></div>
       </div>
       {job && jobVisible && <JobPanel job={job} onClose={() => setJobVisible(false)} />}
       {exportStart && <ExportWizard start={exportStart} onClose={(id, run) => { setExportStart(null); if (id && run) void call('profiles:run', id) }} />}
       {pwDlg && <PasswordDialog onClose={() => setPwDlg(false)} />}
       {backupDlg && <BackupDialog onClose={() => setBackupDlg(false)} onRestored={(locked) => { setStatus({ locked }); refresh() }} />}
       <ContextMenuHost />
+      <TooltipHost />
     </Ctx.Provider>
   )
 }

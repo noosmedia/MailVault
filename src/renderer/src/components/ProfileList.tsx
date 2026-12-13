@@ -54,7 +54,7 @@ export function ProfileList({ kind, onEdit, reload }: { kind: Profile['kind']; o
                   <td>{q.name}{isRunning(q) ? ' ⏳' : isQueued(q) ? ' ⌛' : ''}</td>
                   <td>{q.lastRun ? fmtDate(q.lastRun) : ''}</td>
                   <td>{q.lastResult ? STATUS_LABEL[q.lastResult] : ''}</td>
-                  <td title={describeSchedule(q.schedule)}>{q.schedule?.enabled && q.nextRun ? fmtDate(q.nextRun) : ''}</td>
+                  <td data-tip={describeSchedule(q.schedule)}>{q.schedule?.enabled && q.nextRun ? fmtDate(q.nextRun) : ''}</td>
                 </tr>
               ))}
               {!list.length && <tr><td colSpan={4} className="muted">Noch keine Profile vorhanden. Legen Sie oben ein Profil an.</td></tr>}
@@ -62,8 +62,8 @@ export function ProfileList({ kind, onEdit, reload }: { kind: Profile['kind']; o
           </table>
         </div>
         <div className="row" style={{ justifyContent: 'flex-end' }}>
-          <button className="btn small" title="Duplizieren" disabled={!p} onClick={() => p && void guard(async () => { setSel(await call<number>('profiles:duplicate', p.id)); load() })}><Icon name="copy" size={14} /></button>
-          <button className="btn small" title="Aktualisieren" onClick={load}><Icon name="refresh" size={14} /></button>
+          <button className="btn small" aria-label="Duplizieren" data-tip="Duplizieren" disabled={!p} onClick={() => p && void guard(async () => { setSel(await call<number>('profiles:duplicate', p.id)); load() })}><Icon name="copy" size={14} /></button>
+          <button className="btn small" aria-label="Aktualisieren" data-tip="Aktualisieren" onClick={load}><Icon name="refresh" size={14} /></button>
         </div>
       </div>
       <div className="detail">

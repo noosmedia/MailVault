@@ -199,7 +199,10 @@ export interface JobProgress {
 export type HeroMode = 'default' | 'gradient' | 'waves' | 'particles' | 'aurora' | 'image'
 
 // Appearance; stored as plain ui.json in the data folder so it applies before unlocking.
+export const UI_SCALES = [80, 90, 100, 110, 120] as const
+
 export interface UiSettings {
+  scale: typeof UI_SCALES[number]
   theme: 'light' | 'dark' | 'system'
   accent: string // #rrggbb
   sidebarWidth: number

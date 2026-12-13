@@ -5,6 +5,8 @@ import { useApp, emptyQuery, type View } from '../state'
 import { showMenu, type MenuItem } from './ContextMenu'
 import { confirmDialog, guard, promptDialog } from './Dialog'
 import { pickFolder } from './FolderPicker'
+import { Brand } from './Brand'
+import { HeroBackground } from './HeroBackground'
 import { Icon } from './Icon'
 
 export const EXPORT_TARGETS: { type: ExportTargetType; label: string; preset?: string }[] = [
@@ -90,7 +92,7 @@ function FolderRow({ f, depth, open, toggle }: { f: FolderNode; depth: number; o
       >
         <span className="twisty" onClick={(e) => { e.stopPropagation(); toggle(f.id) }}>{f.children.length ? (isOpen ? '▾' : '▸') : ''}</span>
         <Icon name="folder" />
-        <span className="tname" title={f.name}>{f.name}</span>
+        <span className="tname" data-tip={f.name}>{f.name}</span>
         {f.count > 0 && <span className="count">{f.count.toLocaleString('de-DE')}</span>}
       </div>
       {isOpen && f.children.map((c) => <FolderRow key={c.id} f={c} depth={depth + 1} open={open} toggle={toggle} />)}
@@ -126,10 +128,16 @@ export function Sidebar(): React.JSX.Element {
   }
   return (
     <aside className="side">
-      <div className="paneTitle">Archiv</div>
+      <div className="sideArt" aria-hidden="true">
+        <HeroBackground mode={ctx.ui.heroMode} image={ctx.heroImageUrl} accent={ctx.ui.accent} />
+      </div>
+      <div className="paneTitle">
+        <Brand />
+        Archiv
+      </div>
       <form className="quick" onSubmit={(e) => { e.preventDefault(); quick() }}>
         <input type="text" placeholder="Schnellsuche im Archiv" value={q} onChange={(e) => setQ(e.target.value)} />
-        <button className="btn small" type="submit">Suchen</button>
+        <button className="btn small" type="submit" data-tip="Suchen" aria-label="Suchen"><Icon name="search" size={18} /></button>
       </form>
       <div className="tree">
         <NavRow icon="home" label="Startseite" view={{ kind: 'start' }} />
@@ -154,7 +162,7 @@ export function Sidebar(): React.JSX.Element {
             ])}>
             <span className="twisty" />
             <Icon name="search" />
-            <span className="tname" title={s.name}>{s.name}</span>
+            <span className="tname" data-tip={s.name}>{s.name}</span>
           </div>
         ))}
         <NavRow icon="archive" label="E-Mails archivieren" view={{ kind: 'archive' }} />

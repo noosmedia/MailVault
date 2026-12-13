@@ -7,7 +7,7 @@ import type {
   ArchiveProfileConfig, AttachmentIndexSettings, DashboardInfo, ExportProfileConfig, ImapConfig, ListQuery, MaintenanceInfo,
   Pop3Config, Profile, ResultStatus, Schedule, SearchQuery, SortField, UiSettings
 } from '@shared/types'
-import { UiStore } from './ui'
+import { UiStore, zoomFactor } from './ui'
 import { nextRunAfter } from '@shared/schedule'
 import type { InvokeChannel } from '@shared/channels'
 import { Archive } from './archive'
@@ -120,6 +120,8 @@ function createWindow(): void {
     autoHideMenuBar: true,
     webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, sandbox: true, nodeIntegration: false }
   })
+  // Chromium can remember a previous zoom for file:// independently of this archive.
+  win.webContents.on('dom-ready', () => win?.webContents.setZoomFactor(zoomFactor(ui.get().scale)))
   // Some Linux window managers (notably on Wayland) ignore minWidth/minHeight; snap back.
   win.on('resize', () => {
     if (!win || win.isMaximized() || win.isFullScreen()) return
@@ -223,6 +225,7 @@ function registerIpc(): void {
   handle('ui:set', (patch: Partial<UiSettings>) => {
     const s = ui.set(patch)
     nativeTheme.themeSource = s.theme
+    if (patch.scale !== undefined) win?.webContents.setZoomFactor(zoomFactor(s.scale))
     return s
   })
   handle('ui:pickHero', async () => {
@@ -428,12 +431,16 @@ function registerIpc(): void {
   })
 }
 
+// Match the desktop entry even when started directly via Electron on X11.
+if (process.platform === 'linux') {
+  app.setDesktopName(`${DESKTOP_ID}.desktop`)
+  app.commandLine.appendSwitch('class', DESKTOP_ID)
+}
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
   app.quit()
 } else {
   pendingProfileRun = profileArg(process.argv)
-  if (process.platform === 'linux') app.setDesktopName(`${DESKTOP_ID}.desktop`)
   app.on('second-instance', (_e, argv) => {
     const id = profileArg(argv)
     if (id) {

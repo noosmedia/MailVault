@@ -135,7 +135,7 @@ export function MessageBrowser({ loader, reloadKey, onCount, highlight }: { load
                 ])
               }}>
               <span className="ic"><Icon name={m.hasAttachments ? 'clip' : 'mail'} size={14} /></span>
-              <div className="l1"><span title={m.from}><Highlight text={displayNames(m.from) || '(kein Absender)'} re={re} /></span><span>{fmtDate(m.date)}</span></div>
+              <div className="l1"><span data-tip={m.from}><Highlight text={displayNames(m.from) || '(kein Absender)'} re={re} /></span><span>{fmtDate(m.date)}</span></div>
               <div className="l2">{m.priority < 3 && <b className="error">! </b>}<Highlight text={m.subject || '(kein Betreff)'} re={re} /></div>
             </div>
           ))}
@@ -240,7 +240,7 @@ function MessageView({ id, re, onDelete }: { id: number; re: RegExp | null; onDe
       {files.length > 0 && (
         <div className="attach">
           {files.map((a) => (
-            <span key={a.index} className="chip" title={`${a.contentType}, ${fmtBytes(a.size)}`}
+            <span key={a.index} className="chip" data-tip={`${a.contentType}, ${fmtBytes(a.size)}`}
               onClick={(e) => showMenu(e, [
                 { label: 'Öffnen', onClick: () => void guard(() => call('messages:openAttachment', id, a.index)) },
                 { label: 'Speichern unter…', onClick: () => void guard(() => call('messages:saveAttachment', id, a.index)) }

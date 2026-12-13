@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { HeroMode } from '@shared/types'
+import { Landscape } from './Landscape'
 import { call } from '../api'
 
 // Loads the custom start-page picture (as data URL) whenever its file name changes.
@@ -94,7 +95,7 @@ export function HeroBackground({ mode, image, accent }: { mode: HeroMode; image?
   if (mode === 'particles') return <div className="heroBg particles"><Particles accentKey={accent} /></div>
   if (mode === 'aurora') return <div className="heroBg aurora"><span /><span /><span /></div>
   if (mode === 'gradient') return <div className="heroBg gradient" />
-  return <div className="heroBg default" />
+  return <div className="heroBg default"><Landscape /></div>
 }
 
 export const HERO_MODES: { mode: HeroMode; label: string }[] = [

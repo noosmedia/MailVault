@@ -11,6 +11,7 @@ extraResources:
   - from: build/icon.png
     to: icon.png
 win:
+  icon: build/icon.png
   target: [portable, zip]
   artifactName: ${productName}-${version}-win-${arch}.${ext}
 portable:
@@ -25,6 +26,7 @@ linux:
       StartupWMClass: de.noos.mailvault
   artifactName: ${productName}-${version}-linux-${arch}.${ext}
 mac:
+  icon: build/icon.png
   target:
     - target: zip
       arch: [x64, arm64]

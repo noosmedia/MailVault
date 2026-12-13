@@ -1,0 +1,159 @@
+/* MailVault controls share focus and selection colors with the archive pane. */
+:root {
+  --control-ring: color-mix(in srgb, var(--accent-light) 27%, transparent);
+  --popup-shadow: 0 14px 40px var(--shadow), 0 2px 6px #04182c14;
+}
+.scaleChoice {
+  display: inline-flex; flex-wrap: wrap; justify-self: start; gap: 3px; padding: 3px;
+  background: var(--panel-3); border: 1px solid var(--border-soft); border-radius: 11px;
+}
+.scaleChoice button {
+  padding: 6px 12px; min-width: 62px; color: var(--text-soft); font-weight: 580;
+  background: transparent; border: 0; border-radius: 8px; cursor: pointer;
+}
+.scaleChoice button:hover { color: var(--accent-text); background: var(--panel); }
+.scaleChoice button[aria-pressed=true] { background: var(--accent); color: white; box-shadow: 0 2px 4px #071a3824; }
+
+#mv-tip {
+  position: fixed; z-index: 100; max-width: 310px; padding: 7px 11px;
+  background: var(--night); color: #f7fbff; border: 1px solid #ffffff36; border-radius: 9px;
+  box-shadow: var(--popup-shadow); font-size: 12px; line-height: 1.5; font-weight: 500;
+  overflow-wrap: anywhere; pointer-events: none; animation: enter .13s ease-out;
+}
+
+input:is([type=checkbox], [type=radio]) {
+  appearance: none; flex: none; display: inline-grid; place-content: center;
+  width: 16px; height: 16px; margin: 0; vertical-align: middle; cursor: pointer;
+  border: 1.5px solid var(--border-strong); border-radius: 5px; background: var(--input-bg);
+  transition: background .14s, box-shadow .14s, border-color .14s;
+}
+input[type=radio] { border-radius: 50%; }
+input:is([type=checkbox], [type=radio]):hover:enabled { border-color: var(--accent-light); box-shadow: 0 0 0 3px var(--control-ring); }
+input:is([type=checkbox], [type=radio]):focus:not(:focus-visible) { outline: none; }
+input:is([type=checkbox], [type=radio]):checked, input[type=checkbox]:indeterminate {
+  background: var(--accent); border-color: var(--accent);
+}
+input:is([type=checkbox], [type=radio])::before {
+  content: ''; width: 11px; height: 11px; background: white; transform: scale(0);
+  transition: transform .16s cubic-bezier(.15, .95, .4, 1.35);
+}
+input[type=checkbox]::before { clip-path: polygon(0 53%, 14% 38%, 40% 62%, 86% 13%, 100% 27%, 40% 90%); }
+input[type=checkbox]:indeterminate::before { clip-path: inset(40% 8% round 1px); }
+input[type=radio]::before { width: 7px; height: 7px; border-radius: 50%; }
+input:is([type=checkbox], [type=radio]):checked::before, input[type=checkbox]:indeterminate::before { transform: scale(1); }
+input:is([type=checkbox], [type=radio]):disabled { opacity: .55; cursor: default; }
+input[type=number]::-webkit-inner-spin-button { appearance: none; }
+
+/* Chromium's customizable select retains keyboard navigation, typeahead and form semantics. */
+select, select::picker(select) { appearance: base-select; }
+select { justify-content: space-between; align-items: center; gap: 12px; cursor: pointer; max-width: 100%; }
+select:hover:enabled { border-color: var(--accent-light); }
+select:disabled { cursor: default; }
+select::picker-icon {
+  content: ''; flex: none; width: 7px; height: 7px; margin: -3px 4px 0 auto;
+  border: solid var(--muted); border-width: 0 1.6px 1.6px 0; transform: rotate(45deg); transition: transform .18s;
+}
+select:open::picker-icon { transform: translateY(3px) rotate(225deg); border-color: var(--accent-text); }
+select:open { border-color: var(--accent-light); box-shadow: 0 0 0 3px var(--control-ring); }
+select::picker(select), .fieldPopup {
+  color: var(--text); background: var(--panel); border: 1px solid var(--border);
+  border-radius: 13px; box-shadow: var(--popup-shadow); padding: 5px; animation: enter .14s ease-out;
+}
+select::picker(select) {
+  margin-block: 5px; max-height: min(320px, 48vh); max-width: calc(100vw - 20px);
+  overscroll-behavior: contain; overflow-y: auto;
+}
+option {
+  display: flex; padding: 7px 10px; min-height: 32px; border-radius: 8px; gap: 14px;
+  font: inherit; background: transparent; color: var(--text); cursor: pointer; overflow-wrap: anywhere;
+}
+option::checkmark {
+  content: ''; order: 1; margin-left: auto; width: 10px; height: 5px; border: solid currentColor;
+  border-width: 0 0 2px 2px; transform: translateY(-2px) rotate(-45deg);
+}
+option:checked { color: var(--accent-text); background: var(--accent-soft); font-weight: 600; }
+option:hover:enabled { background: var(--accent); color: white; outline: none; }
+option:focus-visible { outline: 2px solid var(--accent-light); outline-offset: -2px; }
+option:disabled { color: var(--disabled); cursor: default; }
+
+.fieldPopup { position: fixed; inset: auto; margin: 0; max-height: calc(100vh - 16px); padding: 12px; }
+.fieldPopup:popover-open { display: block; }
+.pickerButton {
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  border: none; border-radius: 7px; padding: 6px; gap: 7px; color: var(--accent-text); background: transparent;
+}
+.pickerButton:hover:enabled, .dateField:has(:popover-open) .pickerButton { background: var(--accent-soft); }
+.pickerButton:disabled { color: var(--disabled); cursor: default; }
+.dateField { display: inline-flex; align-items: center; flex: none; position: relative; }
+.dateField input[type=text] { padding-right: 35px; width: 125px; }
+.timeField input[type=text] { width: 85px; }
+.dateField .pickerButton { position: absolute; right: 3px; }
+.dateField input[aria-invalid=true] { border-color: var(--danger); }
+.fieldError {
+  position: absolute; z-index: 1; bottom: calc(100% + 4px); left: 0; width: 168px; padding: 6px 9px;
+  color: var(--danger); background: var(--panel); font-size: 12px; box-shadow: var(--popup-shadow);
+  border: 1px solid var(--border); border-radius: 8px; pointer-events: none;
+}
+.dateField:has(:popover-open) > input { border-color: var(--accent-light); }
+.calendar { width: 268px; }
+.calendarHead { display: flex; align-items: center; gap: 5px; margin-bottom: 8px; }
+.calendarHead select { flex: 1; padding-inline: 8px; }
+.calendarHead input[type=number] { width: 59px; text-align: center; padding-inline: 4px; }
+.calendarHead button, .calendarGrid button, .today {
+  display: grid; place-items: center; border: 0; background: transparent; cursor: pointer;
+  border-radius: 9px; height: 33px; min-width: 30px; padding: 0;
+}
+.calendarHead button:first-child svg { transform: rotate(180deg); }
+.calendarGrid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+.calendarGrid > span { font-size: 11px; font-weight: 650; color: var(--muted); text-align: center; padding-block: 5px; }
+.calendarGrid .outside { color: var(--disabled); }
+.calendarGrid [aria-current=date] { color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-light); }
+.calendar button:hover { background: var(--accent-soft); color: var(--accent-text); }
+.calendarGrid button[aria-pressed=true] { background: var(--accent); color: white; font-weight: 650; }
+.calendarGrid button:focus-visible { outline-offset: -2px; }
+.calendarGrid button[aria-pressed=true]:focus-visible { outline-color: white; }
+.today { color: var(--accent-text); font-weight: 600; font-size: 12px; width: 100%; background: var(--panel-2); margin-top: 9px; }
+.clockPicker, .colorEditor { display: grid; gap: 14px; }
+.clockPicker select { width: 75px; font-size: 16px; font-weight: 600; }
+.swatches > .pickerButton { color: var(--text-soft); font-size: 12px; }
+.colorSample { width: 23px; height: 23px; border-radius: 7px; border: 1px solid var(--border); flex: none; }
+.colorEditor { width: 232px; grid-template-columns: minmax(0, 1fr); }
+.colorEditor .colorSample { width: 60px; height: 34px; }
+.colorEditor input[type=text] { flex: 1; }
+.colorEditor input[aria-invalid=true] { border-color: var(--danger); }
+.colorEditor label { display: grid; grid-template-columns: 35px minmax(0, 1fr) 26px; align-items: center; gap: 8px; font-size: 12px; }
+.colorEditor input[type=range] { min-width: 0; appearance: none; border-radius: 10px; height: 8px; width: 100%; margin: 0; cursor: pointer; }
+.colorEditor input[type=range]::-webkit-slider-thumb {
+  appearance: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid white;
+  box-shadow: 0 0 0 1px #0f172a40, 0 1px 5px #0f172a55; background: transparent;
+}
+
+@container (max-width: 800px) {
+  .scaleChoice button { min-width: 48px; padding-inline: 8px; font-size: 12px; }
+}
+@container (max-width: 680px) {
+  .intro .bigIcon { width: 36px; height: 36px; padding: 7px; }
+  .intro { gap: 10px; }
+  .formGrid { grid-template-columns: 126px minmax(0, 1fr); }
+  .scaleChoice button { min-width: 44px; padding-inline: 5px; }
+  .page .intro .row, .page > form > .row { flex-wrap: wrap; }
+  .sourceCols .btn { padding-inline: 5px; font-size: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  input:is([type=checkbox], [type=radio])::before, select::picker-icon { transition: none; }
+  select::picker(select) { animation: none; }
+}
+
+.numberField { display: inline-flex; position: relative; flex: none; }
+.numberField input[type=number] { padding-right: 22px; padding-left: 6px; min-width: 62px; }
+.numberField button {
+  position: absolute; right: 2px; display: grid; place-items: center;
+  height: calc(50% - 2px); width: 18px; padding: 0; cursor: pointer;
+  background: var(--panel-2); color: var(--muted); border: none;
+}
+.numberField button:first-of-type { top: 2px; border-radius: 2px 6px 2px 2px; }
+.numberField button:first-of-type svg { transform: rotate(-90deg); }
+.numberField button:last-child { bottom: 2px; border-radius: 2px 2px 6px 2px; }
+.numberField button:last-child svg { transform: rotate(90deg); }
+.numberField button:hover:enabled { color: var(--accent-text); background: var(--accent-soft); }
+.numberField button:disabled { opacity: .5; cursor: default; }

@@ -14,7 +14,7 @@ export function Dialog({ title, children, footer, onClose, wide }: { title: stri
   }, [me])
   useEffect(() => {
     const k = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape' && stack[stack.length - 1] === me) onClose()
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector(':popover-open, select:open') && stack[stack.length - 1] === me) onClose()
     }
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)

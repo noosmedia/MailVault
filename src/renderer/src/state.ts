@@ -25,6 +25,7 @@ export interface AppCtx {
   openPassword(): void
   openBackup(): void
   ui: UiSettings
+  heroImageUrl: string | null
   updateUi(patch: Partial<UiSettings>): Promise<void>
   setUi(ui: UiSettings): void // apply settings already saved by the main process
 }

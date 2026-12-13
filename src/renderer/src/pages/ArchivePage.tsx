@@ -69,11 +69,11 @@ export function ArchivePage(): React.JSX.Element {
       </div>
       <div className="row" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
         <div className="section grow" style={{ minWidth: 200 }}>Profile</div>
-        <span className="small muted" style={{ marginTop: 8 }} title="Gemeinsamer Zeitplan für alle Postfächer">
+        <span className="small muted" style={{ marginTop: 8 }} data-tip="Gemeinsamer Zeitplan für alle Postfächer">
           {all.schedule?.enabled ? `Alle automatisch: ${describeSchedule(all.schedule)}${all.nextRun ? ` · nächste ${fmtDate(all.nextRun)}` : ''}` : ''}
         </span>
         <button className="btn" style={{ marginTop: 8 }} onClick={() => setAllDlg(true)}>Zeitplan für alle…</button>
-        <button className="btn primary" style={{ marginTop: 8 }} title="IMAP, POP3, Thunderbird, SeaMonkey und Windows Live Mail neu abrufen (einmalige Datei-Importe ausgenommen)"
+        <button className="btn primary" style={{ marginTop: 8 }} data-tip="IMAP, POP3, Thunderbird, SeaMonkey und Windows Live Mail neu abrufen (einmalige Datei-Importe ausgenommen)"
           onClick={() => void guard(() => call('profiles:runAll'))}>
           <span className="row" style={{ gap: 6 }}><Icon name="refresh" size={14} />Alle Postfächer aktualisieren</span>
         </button>
