@@ -15,7 +15,7 @@ import { Archive } from './archive'
 import { ProfileQueue } from './queue'
 import { autodetect, PRESETS } from './autodetect'
 import { JobRunner } from './jobs'
-import { installSendmaPlugin, refreshSendmaPlugin, sendmaStatus, uninstallSendmaPlugin } from './sendmaPlugin'
+import { ADDIN_EXTENSION, buildAddinFile } from './sendmaPlugin'
 import { compact, rebuildIndex, verifyIntegrity } from './maintenance'
 import { dataDir, launcherPath } from './paths'
 import { listDirFolders, outlookPstCandidates, windowsLiveMailDir } from './sources/files'
@@ -197,22 +197,12 @@ function pluginSource(): string {
   return join(app.getAppPath(), 'out', 'sendma-plugin')
 }
 
-// Keeps an installed Sendma plugin up to date (version, archive key) whenever the archive is open.
-function refreshPlugin(): void {
-  try {
-    refreshSendmaPlugin(pluginSource(), archive, app.getVersion())
-  } catch (e) {
-    console.error('Sendma-Plugin', e)
-  }
-}
-
 function registerIpc(): void {
   // ---- app / lock ----
   handle('app:status', () => ({ locked: !archive.isOpen, protected: archive.keys.isProtected, dataDir: archive.dir, version: app.getVersion() }))
   handle('app:unlock', (pw: string) => {
     const ok = archive.unlock(pw)
     if (ok) {
-      refreshPlugin()
       updateTray()
       startPendingProfile()
       queue.tick()
@@ -239,17 +229,15 @@ function registerIpc(): void {
   })
   handle('settings:userName', (name: string) => archive.store.setMeta('userName', name))
 
-  // ---- mail programs: plugin for Sendma (see sendmaPlugin.ts) ----
-  handle('clients:list', () => [sendmaStatus(app.getVersion())])
-  handle('clients:install', (id: string) => {
-    if (id !== 'sendma') throw new Error('Unbekanntes Mailprogramm')
-    installSendmaPlugin(pluginSource(), archive, app.getVersion())
-    return [sendmaStatus(app.getVersion())]
-  })
-  handle('clients:uninstall', (id: string) => {
-    if (id !== 'sendma') throw new Error('Unbekanntes Mailprogramm')
-    uninstallSendmaPlugin()
-    return [sendmaStatus(app.getVersion())]
+  // ---- mail programs: add-in file for Sendma (see sendmaPlugin.ts) ----
+  handle('clients:saveAddin', async () => {
+    const r = await dialog.showSaveDialog(win!, {
+      defaultPath: `MailVault-${app.getVersion()}.${ADDIN_EXTENSION}`,
+      filters: [{ name: 'Sendma-Plugin', extensions: [ADDIN_EXTENSION] }]
+    })
+    if (r.canceled || !r.filePath) return null
+    await writeFile(r.filePath, buildAddinFile(pluginSource(), archive.dir))
+    return r.filePath
   })
 
   // ---- appearance ----
@@ -446,7 +434,6 @@ function registerIpc(): void {
     if (jobs.busy) throw new Error('Bitte warten, bis die laufende Aufgabe beendet ist')
     queue.clear()
     archive.restoreFrom(source)
-    refreshPlugin()
     updateTray()
     return { locked: !archive.isOpen }
   })
@@ -457,12 +444,10 @@ function registerIpc(): void {
   handle('password:set', (pw: string, current?: string) => {
     if (jobs.busy) throw new Error('Während eine Archivierung oder ein Export läuft, kann das Kennwort nicht geändert werden.')
     archive.changePassword(pw, current)
-    refreshPlugin()
   })
   handle('password:remove', (current: string) => {
     if (!archive.keys.verifyPassword(current)) throw new Error('Das aktuelle Kennwort ist falsch')
     archive.keys.removePassword()
-    refreshPlugin()
   })
 }
 
@@ -499,7 +484,6 @@ if (!gotLock) {
     })
     registerIpc()
     createWindow()
-    refreshPlugin()
     updateTray()
     win!.webContents.once('did-finish-load', () => {
       startPendingProfile()

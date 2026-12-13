@@ -1,20 +1,18 @@
-import { useEffect, useState } from 'react'
-import type { MailClientInfo } from '@shared/types'
+import { useState } from 'react'
 import { call } from '../api'
-import { confirmDialog, guard } from './Dialog'
+import { alertDialog, guard } from './Dialog'
 import { Icon } from './Icon'
 
-// Verwaltung → Mailprogramme: installs the MailVault plugin into a mail program.
-// Without the plugin the mail program knows nothing about MailVault.
+// Verwaltung → Mailprogramme: saves the add-in file for Sendma. MailVault installs nothing itself;
+// the user adds the file in Sendma and can remove it there again.
 export function MailClientsSettings(): React.JSX.Element {
-  const [clients, setClients] = useState<MailClientInfo[] | null>(null)
   const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    void call<MailClientInfo[]>('clients:list').then(setClients)
-  }, [])
-  const act = (fn: () => Promise<MailClientInfo[]>): void => {
+  const save = (): void => {
     setBusy(true)
-    void guard(async () => setClients(await fn())).finally(() => setBusy(false))
+    void guard(async () => {
+      const file = await call<string | null>('clients:saveAddin')
+      if (file) await alertDialog(`Die Add-in-Datei wurde gespeichert:\n${file}\n\nIn Sendma unter Einstellungen → Plugins mit „Plugin hinzufügen …“ auswählen.`, 'Mailprogramme')
+    }).finally(() => setBusy(false))
   }
 
   return (
@@ -23,27 +21,11 @@ export function MailClientsSettings(): React.JSX.Element {
       <div className="intro">
         <Icon name="mail" size={40} className="bigIcon" />
         <div className="grow col">
-          <span>Installieren Sie das MailVault-Plugin in Ihr Mailprogramm. Dort sehen Sie dann die Ordner und E-Mails Ihres Archivs, können suchen, lesen, antworten und E-Mails an den ursprünglichen Ort oder in einen Ordner Ihrer Wahl zurücklegen. Im Mailprogramm stellen Sie auch ein, ab welchem Alter E-Mails automatisch archiviert werden. MailVault muss dafür nicht geöffnet sein.</span>
-          {!clients && <span className="muted">Lade…</span>}
-          {clients?.map((c) => (
-            <div key={c.id} className="row">
-              <b style={{ minWidth: 90 }}>{c.name}</b>
-              <span className="grow muted small" data-tip={c.pluginDir}>
-                {c.pluginInstalled ? `Plugin installiert (Version ${c.pluginVersion})` : 'Plugin nicht installiert'}
-              </span>
-              {c.pluginInstalled && !c.upToDate && (
-                <button className="btn" disabled={busy} onClick={() => act(() => call('clients:install', c.id))}>Aktualisieren</button>
-              )}
-              {c.pluginInstalled ? (
-                <button className="btn" disabled={busy} onClick={() => void (async () => {
-                  if (await confirmDialog(`Das MailVault-Plugin aus ${c.name} entfernen? ${c.name} zeigt das Archiv danach nicht mehr an und archiviert nicht mehr automatisch. Die archivierten E-Mails bleiben erhalten.`, 'Mailprogramme', 'Entfernen')) act(() => call('clients:uninstall', c.id))
-                })()}>Plugin entfernen</button>
-              ) : (
-                <button className="btn primary" disabled={busy} onClick={() => act(() => call('clients:install', c.id))}>Plugin installieren</button>
-              )}
-            </div>
-          ))}
-          <span className="small muted">Ist das Mailprogramm gerade geöffnet, erscheint das Archiv dort nach wenigen Sekunden von selbst.</span>
+          <span>Mit dem Add-in für Sendma sehen Sie Ihr Archiv auch in Sendma: Ordner, Suche, Lesen, Antworten und Weiterleiten. Versehentlich gelöschte E-Mails legen Sie dort an den ursprünglichen Ort oder in einen Ordner Ihrer Wahl zurück. Archiviert wird weiterhin nur hier in MailVault. MailVault muss dafür nicht geöffnet sein.</span>
+          <span className="small muted">Sie fügen die Datei selbst in Sendma hinzu (Einstellungen → Plugins) und können das Add-in dort jederzeit wieder entfernen. Ist das Archiv mit einem Kennwort geschützt, fragt Sendma einmal danach.</span>
+          <div className="row">
+            <button className="btn primary" disabled={busy} onClick={save}>Add-in-Datei speichern …</button>
+          </div>
         </div>
       </div>
     </>

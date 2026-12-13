@@ -1,6 +1,7 @@
 // Builds the MailVault plugin for Sendma into out/sendma-plugin (server.mjs, client.js, style.css,
 // plugin.json). The server part bundles everything it needs, so the plugin does not depend on
-// Sendma's or MailVault's node_modules. MailVault copies this folder into Sendma on "Plugin installieren".
+// Sendma's or MailVault's node_modules. MailVault packs this folder into one add-in file that the user
+// adds in Sendma (Einstellungen → Plugins).
 import { build } from 'esbuild'
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -31,7 +32,7 @@ writeFileSync(join(out, 'plugin.json'), JSON.stringify({
   id: 'mailvault',
   name: 'MailVault',
   version,
-  description: 'Zeigt das MailVault-Archiv in Sendma: suchen, lesen, antworten, zurücklegen, automatisch nach Alter archivieren.',
+  description: 'Zeigt das MailVault-Archiv in Sendma: suchen, lesen, antworten, weiterleiten und E-Mails zurücklegen.',
   server: 'server.mjs',
   client: 'client.js',
   style: 'style.css'

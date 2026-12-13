@@ -1,6 +1,8 @@
 // MailVault plugin for Sendma – server part. Sendma loads this file from
 // <Sendma config>/plugins/mailvault/server.mjs and calls activate/handle/deactivate.
-// It works without MailVault running: the archive is opened directly (see vault.ts).
+// The plugin only reads the archive: browse, search, read, reply/forward and put mails back into
+// a Sendma folder. Archiving and deleting on the server stay in MailVault. MailVault does not have
+// to be running: the archive is opened directly (see vault.ts).
 import { randomUUID } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -9,7 +11,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { simpleParser, type AddressObject } from 'mailparser'
 import { attachmentContent, messageDetail } from '../main/viewer'
 import {
-  accountFolder, accountKey, archiveRaw, indexExtensions, originalTarget, paging, readJsonFile, searchQuery, Vault, VaultError,
+  checkArchive, originalTarget, paging, readJsonFile, searchQuery, Vault, VaultError,
   type PluginConfig, type SendmaAccountInfo, type SendmaFolderInfo
 } from './vault'
 
@@ -18,15 +20,16 @@ import {
 export interface SendmaAccount {
   partBuffer(messageId: number, part: string | null): Promise<Buffer>
   appendToFolder(folderId: number, raw: Buffer, flags?: string[]): Promise<void>
-  purge(messageIds: number[]): Promise<void>
 }
 
 export interface SendmaHost {
   id: string
+  dir: string // the plugin's own folder (plugin.json, setup.json)
   dataDir: string
   uploadDir: string
   db: DatabaseSync
   account(id: number): SendmaAccount
+  encrypt(s: string): string
   decrypt(s: string): string
   emit(type: string, data?: unknown): void
   log(...a: unknown[]): void
@@ -41,41 +44,23 @@ export interface Helpers {
   readJson(req: IncomingMessage): Promise<Record<string, unknown>>
 }
 
-// ---- settings for automatic archiving ----
-
-interface AccountRule {
-  enabled: boolean
-  olderThanDays: number
-  deleteAfterDays: number | null // delete on the server after archiving, only mails older than this
-}
-
-interface Settings {
-  accounts: Record<string, AccountRule>
-}
-
-interface State {
-  lastRun: number | null
-  lastResult: string
-  restored: string[] // hashes of mails put back from the archive: never deleted on the server automatically
-}
-
-const DAY = 86400000
-const FIRST_RUN_DELAY = 3 * 60000
-const RUN_EVERY = 60 * 60000
-const RETRY_BUSY = 20000
-const MAX_RESTORED = 5000
+// ---- state ----
 
 let host: SendmaHost
 let vault: Vault
-let timers: NodeJS.Timeout[] = []
 let job: Promise<void> = Promise.resolve()
 let running: { label: string; done: number; total: number } | null = null
-let stopping = false // Sendma is closing or updating the plugin: running jobs stop after the current mail
+let stopping = false // Sendma is closing or updating the plugin: a running restore stops after the current mail
 
 const file = (name: string): string => join(host.dataDir, name)
-const settings = (): Settings => ({ accounts: {}, ...(readJsonFile<Settings>(file('settings.json')) ?? {}) })
-const state = (): State => ({ lastRun: null, lastResult: '', restored: [], ...(readJsonFile<State>(file('state.json')) ?? {}) })
-const writePrivate = (name: string, data: unknown): void => writeFileSync(file(name), JSON.stringify(data, null, 2), { mode: 0o600 })
+
+// Where the archive is: what the user set in Sendma, otherwise the folder MailVault wrote into
+// setup.json when it saved the add-in file.
+function config(): PluginConfig {
+  const own = readJsonFile<PluginConfig>(file('config.json')) ?? {}
+  const setup = readJsonFile<{ dataDir?: string }>(join(host.dir, 'setup.json')) ?? {}
+  return { ...own, dataDir: own.dataDir || setup.dataDir }
+}
 
 function sendmaAccounts(): SendmaAccountInfo[] {
   return host.db.prepare('SELECT id, email, username, imap_host FROM accounts ORDER BY sort, id').all() as unknown as SendmaAccountInfo[]
@@ -88,20 +73,16 @@ function sendmaFolders(): SendmaFolderInfo[] {
 export async function activate(h: SendmaHost): Promise<void> {
   host = h
   stopping = false
-  vault = new Vault(() => readJsonFile<PluginConfig>(file('config.json')), (s) => host.decrypt(s))
-  timers.push(setTimeout(() => void autoArchive(), FIRST_RUN_DELAY))
-  timers.push(setInterval(() => void autoArchive(), RUN_EVERY))
+  vault = new Vault(config, (s) => host.decrypt(s))
 }
 
 export async function deactivate(): Promise<void> {
   stopping = true
-  for (const t of timers) clearTimeout(t)
-  timers = []
   await job.catch(() => undefined)
   vault?.close()
 }
 
-// Runs jobs one after another (archiving, restoring), never two at once.
+// Restores run one after another, never two at once.
 function enqueue<T>(fn: () => Promise<T>): Promise<T> {
   const p = job.then(fn, fn)
   job = p.then(() => undefined, () => undefined)
@@ -117,162 +98,17 @@ function isLocked(e: unknown): boolean {
   return /database is locked|SQLITE_BUSY/i.test(String((e as Error)?.message ?? e))
 }
 
-// ---- archiving Sendma mails ----
-
-interface MailRow {
-  id: number
-  account_id: number
-  uid: number
-  size: number
-  date: number
-  path: string
-  delimiter: string | null
-  uidvalidity: string | null
-}
-
-const MAIL_COLS = 'm.id, m.account_id, m.uid, m.size, m.date, f.path, f.delimiter, f.uidvalidity'
-
-interface ArchiveResult {
-  archived: number
-  known: number
-  deleted: number
-  failed: number
-  errors: string[]
-}
-
-// Archives the given Sendma mails; with deleteIf, mails for which it returns true are deleted on the
-// server afterwards – but only those that are verifiably in the archive and were not put back by the user.
-async function archiveRows(rows: MailRow[], label: string, deleteIf: (r: MailRow) => boolean): Promise<ArchiveResult> {
-  const out: ArchiveResult = { archived: 0, known: 0, deleted: 0, failed: 0, errors: [] }
-  if (!rows.length) return out
-  const store = vault.open()
-  const exts = indexExtensions(store)
-  const accounts = new Map(sendmaAccounts().map((a) => [a.id, a]))
-  const restored = new Set(state().restored)
-  const toDelete = new Map<number, number[]>()
-  const bases = new Map<number, number>()
-  let changed = false
-  for (let i = 0; i < rows.length && !stopping; i++) {
-    const r = rows[i]
-    progress(label, i, rows.length)
-    const acc = accounts.get(r.account_id)
-    if (!acc) continue
-    const uidvalidity = Number(r.uidvalidity)
-    const origin = Number.isFinite(uidvalidity) && uidvalidity > 0 ? { account: accountKey(acc), mailbox: r.path, uidvalidity, uid: r.uid } : undefined
-    let hash: string | undefined
-    for (let attempt = 0; ; attempt++) {
-      try {
-        const known = origin ? store.originMessage(origin) : undefined
-        if (known?.verified) {
-          hash = known.hash
-          out.known++
-        } else {
-          const raw = await host.account(r.account_id).partBuffer(r.id, null)
-          const res = await archiveRaw(store, exts, {
-            raw, origin, serverSize: r.size || undefined, date: r.date || undefined,
-            folder: r.path.split(r.delimiter || '/').filter(Boolean),
-            baseFolder: () => {
-              if (!bases.has(acc.id)) bases.set(acc.id, accountFolder(store, acc))
-              return bases.get(acc.id)!
-            }
-          })
-          hash = res.hash
-          if (res.created) {
-            out.archived++
-            changed = true
-          } else out.known++
-        }
-        break
-      } catch (e) {
-        // MailVault is writing to the archive right now: wait a moment and try again.
-        if (isLocked(e) && attempt < 15 && !stopping) {
-          progress(`${label} (wartet kurz auf MailVault)`, i, rows.length)
-          await new Promise((r) => setTimeout(r, RETRY_BUSY))
-          continue
-        }
-        out.failed++
-        if (out.errors.length < 5) out.errors.push((e as Error).message)
-        hash = undefined
-        break
-      }
-    }
-    if (hash && deleteIf(r) && store.hasArchivedHash(hash) && !restored.has(hash)) {
-      if (!toDelete.has(r.account_id)) toDelete.set(r.account_id, [])
-      toDelete.get(r.account_id)!.push(r.id)
-    }
+// Folder and, for a protected archive, the password entered once in Sendma. Only the archive key is
+// kept (encrypted with Sendma's key), never the password.
+function setup(dataDir: string, password: string): void {
+  const found = checkArchive(dataDir, password)
+  const next: PluginConfig = { dataDir: found.dataDir }
+  if (found.key) {
+    next.keyId = found.keyId
+    next.key = host.encrypt(found.key.toString('base64'))
   }
-  for (const [accountId, ids] of toDelete) {
-    try {
-      await host.account(accountId).purge(ids)
-      out.deleted += ids.length
-    } catch (e) {
-      out.errors.push(`Löschen auf dem Server: ${(e as Error).message}`)
-    }
-  }
-  if (changed) host.emit('changed')
-  return out
-}
-
-function summary(r: ArchiveResult): string {
-  const parts = [`${r.archived} archiviert`]
-  if (r.known) parts.push(`${r.known} waren schon im Archiv`)
-  if (r.deleted) parts.push(`${r.deleted} auf dem Server gelöscht`)
-  if (r.failed) parts.push(`${r.failed} fehlgeschlagen`)
-  return parts.join(', ')
-}
-
-function finish(label: string, r: ArchiveResult): ArchiveResult & { text: string } {
-  running = null
-  const text = summary(r)
-  host.emit('done', { label, text, ...r })
-  return { ...r, text }
-}
-
-export function archiveNow(ids: number[], del: boolean): Promise<ArchiveResult & { text: string }> {
-  return enqueue(async () => {
-    const list = ids.filter((n) => Number.isInteger(n))
-    const rows = list.length
-      ? (host.db.prepare(`SELECT ${MAIL_COLS} FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.id IN (${list.map(() => '?').join(',')}) ORDER BY m.date`).all(...list) as unknown as MailRow[])
-      : []
-    try {
-      return finish('In MailVault archiviert', await archiveRows(rows, 'Wird in MailVault archiviert', () => del))
-    } catch (e) {
-      running = null
-      throw e
-    }
-  })
-}
-
-// Automatic archiving by age, per Sendma account (settings of the plugin).
-export function autoArchive(): Promise<void> {
-  return enqueue(async () => {
-    const s = settings()
-    const rules = sendmaAccounts().map((a) => ({ a, rule: s.accounts[String(a.id)] })).filter((x) => x.rule?.enabled)
-    if (!rules.length) return
-    const total: ArchiveResult = { archived: 0, known: 0, deleted: 0, failed: 0, errors: [] }
-    const label = 'Automatische Archivierung'
-    try {
-      for (const { a, rule } of rules) {
-        const now = Date.now()
-        const cutoff = now - Math.max(0, rule.olderThanDays) * DAY
-        const rows = host.db.prepare(`SELECT ${MAIL_COLS} FROM messages m JOIN folders f ON f.id = m.folder_id
-          WHERE m.account_id = ? AND m.date < ? AND COALESCE(f.special, '') NOT IN ('trash', 'junk', 'drafts') AND COALESCE(f.noselect, 0) = 0
-          ORDER BY m.date`).all(a.id, cutoff) as unknown as MailRow[]
-        const delCut = rule.deleteAfterDays === null || rule.deleteAfterDays === undefined ? null : now - Math.max(rule.olderThanDays, rule.deleteAfterDays) * DAY
-        const r = await archiveRows(rows, `${label}: ${a.email}`, (row) => delCut !== null && row.date < delCut)
-        for (const k of ['archived', 'known', 'deleted', 'failed'] as const) total[k] += r[k]
-        total.errors.push(...r.errors.map((e) => `${a.email}: ${e}`))
-      }
-      const st = state()
-      writePrivate('state.json', { ...st, lastRun: Date.now(), lastResult: summary(total) + (total.errors.length ? ` – ${total.errors[0]}` : '') })
-      if (total.archived || total.deleted || total.failed) finish(label, total)
-      else running = null
-    } catch (e) {
-      running = null
-      const st = state()
-      writePrivate('state.json', { ...st, lastRun: Date.now(), lastResult: `Fehler: ${(e as Error).message}` })
-    }
-  })
+  writeFileSync(file('config.json'), JSON.stringify(next, null, 2), { mode: 0o600 })
+  vault.close()
 }
 
 // ---- restore ----
@@ -283,8 +119,6 @@ async function restore(ids: number[], mode: string, folderId: number | null): Pr
     const accounts = sendmaAccounts()
     const folders = sendmaFolders()
     const chosen = folderId === null ? undefined : folders.find((f) => f.id === folderId)
-    const st = state()
-    const restored = new Set(st.restored)
     const out = { restored: 0, failed: [] as { id: number; error: string }[] }
     for (let i = 0; i < ids.length && !stopping; i++) {
       progress('Wird zurückgelegt', i, ids.length)
@@ -296,13 +130,11 @@ async function restore(ids: number[], mode: string, folderId: number | null): Pr
         const target = orig ? { accountId: orig.accountId, folderId: orig.folderId } : chosen ? { accountId: chosen.account_id, folderId: chosen.id } : null
         if (!target) throw new Error('Kein Zielordner')
         await host.account(target.accountId).appendToFolder(target.folderId, store.rawMessage(id), ['\\Seen'])
-        restored.add(String(row.hash))
         out.restored++
       } catch (e) {
         out.failed.push({ id, error: (e as Error).message })
       }
     }
-    writePrivate('state.json', { ...st, restored: [...restored].slice(-MAX_RESTORED) })
     running = null
     host.emit('progressEnd') // the result message comes from the window that asked for it
     return out
@@ -349,44 +181,22 @@ export async function handle(req: IncomingMessage, res: ServerResponse, path: st
   let m: RegExpMatchArray | null
   try {
     if (path === '/status' && M === 'GET') {
-      const st = state()
+      const dataDir = config().dataDir ?? ''
       try {
-        const store = vault.open()
-        const stats = store.stats()
-        return h.json(res, { ready: true, messages: stats.messages, bytes: stats.rawBytes, dataDir: readJsonFile<PluginConfig>(file('config.json'))?.dataDir, running, lastRun: st.lastRun, lastResult: st.lastResult })
+        const stats = vault.open().stats()
+        return h.json(res, { ready: true, messages: stats.messages, bytes: stats.rawBytes, dataDir, running })
       } catch (e) {
-        return h.json(res, { ready: false, error: (e as Error).message, running, lastRun: st.lastRun, lastResult: st.lastResult })
+        if (!(e instanceof VaultError) && !isLocked(e)) throw e
+        return h.json(res, { ready: false, code: e instanceof VaultError ? e.code : 'busy', error: (e as Error).message, dataDir, running })
       }
     }
-    if (path === '/settings' && M === 'GET') {
-      return h.json(res, { settings: settings(), accounts: sendmaAccounts().map((a) => ({ id: a.id, email: a.email })) })
-    }
-    if (path === '/settings' && M === 'PUT') {
+    if (path === '/setup' && M === 'POST') {
       const b = await h.readJson(req)
-      const next: Settings = { accounts: {} }
-      const acc = (b.accounts ?? {}) as Record<string, Partial<AccountRule>>
-      for (const a of sendmaAccounts()) {
-        const r = acc[String(a.id)]
-        if (!r) continue
-        const older = Math.max(1, Math.min(36500, Math.floor(Number(r.olderThanDays) || 365)))
-        const del = r.deleteAfterDays === null || r.deleteAfterDays === undefined || (r.deleteAfterDays as unknown) === '' ? null : Math.max(older, Math.min(36500, Math.floor(Number(r.deleteAfterDays) || older)))
-        next.accounts[String(a.id)] = { enabled: !!r.enabled, olderThanDays: older, deleteAfterDays: del }
-      }
-      writePrivate('settings.json', next)
-      return h.json(res, next)
-    }
-    if (path === '/auto/run' && M === 'POST') {
-      void autoArchive()
+      const dataDir = String(b.dataDir ?? '').trim() || config().dataDir || ''
+      if (!dataDir) return h.json(res, { error: 'Bitte den Ordner des MailVault-Archivs angeben.', code: 'setup' }, 400)
+      setup(dataDir, String(b.password ?? ''))
       return h.json(res, { ok: true })
     }
-    if (path === '/archive' && M === 'POST') {
-      const b = await h.readJson(req)
-      const ids = Array.isArray(b.ids) ? b.ids.map(Number) : []
-      if (!ids.length) return h.fail(res, 'Keine E-Mails ausgewählt')
-      void archiveNow(ids, b.delete === true).catch((e) => host.emit('done', { label: 'Archivieren', text: `Fehler: ${(e as Error).message}`, failed: ids.length }))
-      return h.json(res, { ok: true, queued: ids.length })
-    }
-
     const store = vault.open()
     const exists = (id: number): void => {
       if (!Number.isInteger(id) || !store.messageRow(id)) throw new VaultError('missing', 'Diese E-Mail ist nicht im Archiv.')
@@ -457,7 +267,7 @@ export async function handle(req: IncomingMessage, res: ServerResponse, path: st
     }
     return h.fail(res, 'Unbekannte Adresse', 404)
   } catch (e) {
-    if (e instanceof VaultError) return h.json(res, { error: e.message, code: e.code }, e.code === 'missing' ? 404 : 503)
+    if (e instanceof VaultError) return h.json(res, { error: e.message, code: e.code }, e.code === 'busy' ? 503 : e.code === 'missing' ? 404 : 409)
     if (isLocked(e)) return h.json(res, { error: 'MailVault schreibt gerade ins Archiv. Bitte gleich noch einmal versuchen.', code: 'busy' }, 503)
     throw e
   }

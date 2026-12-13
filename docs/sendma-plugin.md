@@ -1,42 +1,41 @@
-# MailVault-Plugin für Sendma
+# Add-in für Sendma
 
-Mit dem Plugin sehen Sie das MailVault-Archiv direkt im Mailprogramm Sendma. Das Plugin ist freiwillig: Ohne Plugin ist Sendma unverändert und braucht MailVault nicht. MailVault selbst muss nicht laufen, damit das Plugin arbeitet.
+MailVault (Archivprogramm) und Sendma (Mailprogramm) sind zwei eigenständige Programme. Wer möchte, kann das MailVault-Archiv zusätzlich in Sendma anzeigen. Dafür gibt es ein Add-in (in Sendma „Plugin“ genannt).
 
-## Installieren und entfernen
+## Was das Add-in kann
 
-- In MailVault: **Verwaltung → Mailprogramme → Sendma → „Plugin installieren“**.
-- Ist Sendma gerade offen, erscheint das Archiv dort nach wenigen Sekunden von selbst (die Seite lädt einmal neu). Ein offenes Schreibfenster wird nicht unterbrochen; dann erscheint ein Hinweis „Neu laden“.
-- Entfernen geht an beiden Stellen: in MailVault („Plugin entfernen“) oder in Sendma unter **Einstellungen → Plugins → „Entfernen“**. Dabei werden nur das Plugin und seine Einstellungen gelöscht, nie das Archiv.
-- Startet MailVault in einer neueren Version, aktualisiert es ein installiertes Plugin selbst.
+- Ordner des Archivs in der Seitenleiste von Sendma, Liste, Lesebereich, Suche
+- Antworten und Weiterleiten aus dem Archiv (mit Anhängen)
+- E-Mail oder Anhang speichern
+- E-Mails zurücklegen, z. B. nach versehentlichem Löschen: an den ursprünglichen Ort oder in einen Ordner nach Wahl. Im Archiv bleibt die E-Mail erhalten.
 
-## Was das Plugin in Sendma kann
+## Was das Add-in nicht kann
 
-| Bereich | Beschreibung |
-|---|---|
-| Seitenleiste | Abschnitt „MailVault-Archiv“ mit den Archivordnern (aufklappbar, mit Anzahl), „Archiv durchsuchen“ und „Archivierung“. |
-| Lesen | Liste und Lesebereich wie bei normalen Mails, mit Herkunft der Mail, Anhängen (speichern oder öffnen) und Sperre für externe Bilder. |
-| Suchen | Volltextsuche im ganzen Archiv: Betreff, Absender, Empfänger, Text und indizierte Anhänge. |
-| Antworten, Weiterleiten | Öffnet das Sendma-Schreibfenster; beim Weiterleiten werden die Anhänge mitgenommen. |
-| Zurücklegen | Sie wählen jedes Mal selbst: an den ursprünglichen Ort (wenn bekannt) oder in ein Konto und einen Ordner Ihrer Wahl. Die Mail bleibt im Archiv. |
-| Archivieren aus Sendma | Rechtsklick auf Mails: „In MailVault archivieren“ oder „In MailVault archivieren und vom Server löschen“ (mit Rückfrage). |
-| Automatisch archivieren | Je Konto: archivieren ab einem Alter in Tagen, wahlweise danach vom Server löschen ab einem zweiten Alter. Läuft drei Minuten nach dem Start von Sendma und dann stündlich, oder sofort mit „Jetzt ausführen“. Papierkorb, Spam und Entwürfe bleiben außen vor. |
+Archivieren, automatisches Archivieren nach Alter und Löschen auf dem Mailserver gibt es nur in MailVault. Das Add-in liest das Archiv nur und schreibt nichts hinein.
 
-## Schutz vor doppelten Mails und vor Verlust
+## Einrichten
 
-- Jede Mail wird über ihren Inhalt (Prüfsumme) und ihre Herkunft (Konto, Ordner, UID) erkannt. Liegt sie schon im Archiv, wird sie weder noch einmal heruntergeladen noch doppelt abgelegt.
-- Sendma-Konten bekommen dieselbe Kontokennung wie IMAP-Profile in MailVault (`benutzer@imap-server`). Archiviert MailVault dasselbe Postfach selbst, entsteht deshalb kein zweiter Eintrag; die Mails landen im Zielordner des passenden MailVault-Profils.
-- Vom Server gelöscht wird nur, was nachweislich im Archiv liegt.
-- Mails, die Sie aus dem Archiv zurückgelegt haben, löscht die automatische Archivierung nicht noch einmal vom Server.
+1. In MailVault: Verwaltung → Mailprogramme → **Add-in-Datei speichern …**. Es entsteht eine Datei `MailVault-<Version>.sendma-plugin`.
+2. In Sendma: Einstellungen → Plugins → **Plugin hinzufügen …** und die Datei auswählen. Sendma lädt danach kurz neu.
+3. Links erscheint „MailVault-Archiv“. Ist das Archiv mit einem Kennwort geschützt, unter **Archiv-Zugang** einmal das MailVault-Kennwort eingeben.
+
+Entfernen: in Sendma unter Einstellungen → Plugins → **Entfernen**. Das Archiv bleibt unverändert.
+
+MailVault installiert nichts in Sendma und schreibt nichts in den Ordner von Sendma. Ohne Add-in ist Sendma unverändert.
+
+## Kennwort und Schlüssel
+
+- Die Add-in-Datei enthält die Programmteile und als Vorschlag den Ordner des Archivs. Sie enthält keinen Schlüssel und kein Kennwort.
+- Bei einem kennwortgeschützten Archiv prüft das Add-in das Kennwort einmal und speichert danach nur den Archiv-Schlüssel, verschlüsselt mit dem Schlüssel von Sendma (`secret.key`, wie die Mail-Kennwörter von Sendma) in `~/.config/sendma/plugin-data/mailvault/config.json`. Das Kennwort selbst wird nicht gespeichert.
+- Wird das Kennwort in MailVault geändert, passt der gespeicherte Schlüssel nicht mehr. Sendma fragt dann wieder nach dem Kennwort.
+- Ohne Kennwortschutz fragt das Add-in nichts.
+
+## MailVault muss nicht laufen
+
+Das Add-in öffnet das Archiv (`archive.db`, `vault.key`) direkt. MailVault darf gleichzeitig geöffnet sein. Während MailVault das Kennwort ändert, meldet das Add-in kurz „ändert gerade das Kennwort“.
 
 ## Technik
 
-- Sendma lädt Plugins aus `~/.config/sendma/plugins/<id>/` (`plugin.json`, `server.mjs`, `client.js`, `style.css`). Daten eines Plugins liegen in `~/.config/sendma/plugin-data/<id>/`. Weicht der Einstellungsordner ab, gilt `SENDMA_CONFIG` (MailVault beachtet das ebenfalls).
-- MailVault baut das Plugin bei `npm run build` mit `tools/build-sendma-plugin.mjs` nach `out/sendma-plugin/` und kopiert es beim Installieren dorthin.
-- Das Plugin öffnet das Archiv (`archive.db`, `vault.key`) direkt. Beide Programme dürfen gleichzeitig schreiben: Schreibvorgänge warten bis zu 15 Sekunden aufeinander (`busy_timeout`, `BEGIN IMMEDIATE`).
-- Ist das Archiv mit Kennwort geschützt, legt MailVault den Archivschlüssel beim Installieren in `plugin-data/mailvault/config.json` ab – nur verschlüsselt mit Sendmas eigenem Schlüssel (`secret.key`), Datei nur für Ihren Benutzer lesbar. Nach einem Kennwortwechsel schreibt MailVault den neuen Schlüssel beim nächsten Start bzw. Entsperren selbst nach. Das Kennwort selbst wird nirgends gespeichert.
-- Wird gerade ein Kennwortwechsel geschrieben (`vault.key.new` vorhanden), wartet das Plugin, bis er fertig ist.
-
-## Was beim nächsten Mal zu prüfen ist
-
-- Erscheint das Archiv nicht: In Sendma unter **Einstellungen → Plugins** steht ein Ladefehler mit Grund. In MailVault zeigt **Verwaltung → Mailprogramme**, ob das Plugin installiert und aktuell ist.
-- Nach einem Wiederherstellen einer Sicherung oder einem Kennwortwechsel MailVault einmal öffnen (und ggf. entsperren); dann ist die Plugin-Konfiguration wieder aktuell.
+- Quellen: `src/sendma-plugin/` (`server.ts`, `vault.ts`, `client.js`, `style.css`). `npm run build` baut sie mit `tools/build-sendma-plugin.mjs` nach `out/sendma-plugin/`.
+- Add-in-Datei: JSON `{ format: "sendma-plugin", formatVersion: 1, id, name, version, files: { Dateiname: base64 } }`, erzeugt von `src/main/sendmaPlugin.ts`. Zusätzlich enthält sie `setup.json` mit dem Archivordner.
+- Sendma legt das Plugin unter `~/.config/sendma/plugins/mailvault/` ab. Von Sendma bekommt das Plugin nur: Nachrichtenteile lesen, eine Nachricht in einen Ordner legen, Ver- und Entschlüsseln mit dem Schlüssel von Sendma.

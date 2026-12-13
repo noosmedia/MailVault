@@ -1,6 +1,6 @@
 // MailVault plugin for Sendma – user interface. Sendma loads this module and calls activate(app).
 // Shows the MailVault archive inside Sendma: folders in the sidebar, list, reading pane, search,
-// reply/forward, put back into a mailbox, archive now, automatic archiving by age.
+// reply/forward and put mails back into a mailbox. Archiving itself stays in MailVault.
 
 const VAULT_ICON = '<path d="M4 7h16v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7Z"/><path d="M3 4h18v3H3z"/><circle cx="12" cy="13.5" r="2.5"/><path d="M12 11v-1M12 17v-1"/>';
 const RESTORE_ICON = '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>';
@@ -19,14 +19,9 @@ export function activate(a) {
   app.registerIcon('restore', RESTORE_ICON);
   app.addSidebar(renderSidebar);
   app.registerView({ render, navigate, destroy, onKey });
-  app.addMessageActions(({ ids }) => [
-    { label: 'In MailVault archivieren', icon: 'vault', action: () => archiveSendma(ids, false) },
-    { label: 'In MailVault archivieren und vom Server löschen', icon: 'vault', danger: true, action: () => archiveSendma(ids, true) },
-  ]);
   app.onEvent((type, data) => {
-    if (type === 'changed') { loadFolders(); if (view && view.kind !== 'settings') reloadList(true); }
+    if (type === 'changed') { loadFolders(); if (view && view.kind !== 'setup') reloadList(true); }
     if (type === 'progress') showProgress(data);
-    if (type === 'done') doneToast(data);
     if (type === 'progressEnd') { progressToast?.close(); progressToast = null; }
   });
   loadFolders();
@@ -65,7 +60,7 @@ function renderSidebar(el) {
     <div class="nav-sec-body">
       <a href="#/p/mailvault/search" data-nav="p:mailvault/search" data-tip-side="Archiv durchsuchen" style="--c1:var(--c-archive-1);--c2:var(--c-archive-2)">${icon('search')}<span>Archiv durchsuchen</span></a>
       <div class="mv-tree">${items}</div>
-      <a href="#/p/mailvault/settings" data-nav="p:mailvault/settings" data-tip-side="Archivierung einstellen" style="--c1:var(--c-archive-1);--c2:var(--c-archive-2)">${icon('vault')}<span>Archivierung</span></a>
+      <a href="#/p/mailvault/setup" data-nav="p:mailvault/setup" data-tip-side="Zugang zum MailVault-Archiv" style="--c1:var(--c-archive-1);--c2:var(--c-archive-2)">${icon('vault')}<span>Archiv-Zugang</span></a>
     </div></div>`;
   if (el.dataset.html === html) return;
   const closed = JSON.parse(localStorage.getItem('sendma.closedSec') || '[]').includes('p-mailvault');
@@ -100,7 +95,7 @@ function findNode(n, id) {
 
 // ---------- Ansichten ----------
 let root = null;
-let view = null; // { kind: 'folder'|'search'|'settings', folder, q, items, total, sel, checked, offset, loading }
+let view = null; // { kind: 'folder'|'search'|'setup', folder, q, items, total, sel, checked, offset, loading }
 
 function render(container, r) {
   root = container;
@@ -110,12 +105,12 @@ function render(container, r) {
 function destroy() { view = null; root = null; }
 
 function navigate(r, fresh = false) {
-  const kind = r.path[0] === 'folder' ? 'folder' : r.path[0] === 'settings' ? 'settings' : 'search';
+  const kind = r.path[0] === 'folder' ? 'folder' : r.path[0] === 'setup' ? 'setup' : 'search';
   const folder = kind === 'folder' ? Number(r.path[1]) : null;
   const q = kind === 'search' ? (r.params.get('q') || '') : '';
   if (!fresh && view && view.kind === kind && view.folder === folder && view.q === q) return;
-  if (kind === 'settings') { view = { kind }; drawSettings(); return; }
-  const sameShell = !fresh && view && view.kind !== 'settings';
+  if (kind === 'setup') { view = { kind }; drawSetup(); return; }
+  const sameShell = !fresh && view && view.kind !== 'setup';
   view = { kind, folder, q, items: [], total: 0, sel: null, checked: new Set(), offset: 0, loading: false, req: 0 };
   if (!sameShell) drawShell();
   updateHead();
@@ -123,7 +118,7 @@ function navigate(r, fresh = false) {
 }
 
 function onKey(e) {
-  if (!view || view.kind === 'settings') return;
+  if (!view || view.kind === 'setup') return;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'j' || e.key === 'k') {
     e.preventDefault();
     const i = view.items.findIndex((m) => m.id === view.sel);
@@ -205,7 +200,7 @@ function updateHead() {
 }
 
 async function reloadList(keep) {
-  if (!view || view.kind === 'settings') return;
+  if (!view || view.kind === 'setup') return;
   const req = ++view.req;
   view.loading = true;
   const limit = keep ? Math.max(80, view.items.length) : 80;
@@ -465,17 +460,7 @@ async function restoreDialog(ids) {
   };
 }
 
-// ---------- Archivieren aus Sendma ----------
-async function archiveSendma(ids, del) {
-  if (del && !(await ui.confirmBox(ids.length === 1 ? 'Archivieren und vom Server löschen?' : `${ids.length} E-Mails archivieren und vom Server löschen?`,
-    'Die E-Mails werden in MailVault archiviert und danach auf dem Mailserver gelöscht. Gelöscht wird nur, was nachweislich im Archiv liegt.', { ok: 'Archivieren und löschen', danger: true }))) return;
-  try {
-    await app.call('/archive', { body: { ids, delete: del } });
-    progressToast?.close();
-    progressToast = ui.toast(ids.length === 1 ? 'E-Mail wird in MailVault archiviert …' : `${ids.length} E-Mails werden in MailVault archiviert …`, { icon: 'vault', ms: 0 });
-  } catch (e) { ui.errToast(e); }
-}
-
+// ---------- Fortschritt beim Zurücklegen ----------
 function showProgress(d) {
   if (!d) return;
   const text = d.total > 1 ? `${d.label}: ${d.done} von ${d.total}` : `${d.label} …`;
@@ -483,50 +468,44 @@ function showProgress(d) {
   else progressToast.set(text);
 }
 
-function doneToast(d) {
-  progressToast?.close();
-  progressToast = null;
-  ui.toast(d.label || 'MailVault', { type: d.failed ? 'err' : 'ok', icon: 'vault', sub: d.text || '', ms: d.failed ? 9000 : 4500 });
-  if (view?.kind === 'settings') drawSettings();
-}
-
-// ---------- Einstellungen der Archivierung ----------
-async function drawSettings() {
-  const { esc, icon, fmtNum, fmtSize, fmtDate } = ui;
+// ---------- Zugang zum Archiv ----------
+// Ordner des Archivs (von MailVault in der Add-in-Datei vorbelegt) und, wenn das Archiv mit einem
+// Kennwort geschützt ist, einmal das MailVault-Kennwort. Gespeichert wird nur der Archiv-Schlüssel,
+// verschlüsselt mit dem Schlüssel von Sendma – nicht das Kennwort.
+async function drawSetup() {
+  const { esc, icon, fmtNum, fmtSize } = ui;
   if (!root) return;
-  root.innerHTML = `<div class="scroll-page"><div class="page"><div class="page-head"><div><h1 class="grad">MailVault-Archiv</h1><p>Archivieren und Zurücklegen direkt aus Sendma</p></div></div><div id="mv-set"><div class="skel" style="height:120px"></div></div></div></div>`;
-  let status, cfg;
-  try { [status, cfg] = await Promise.all([app.call('/status'), app.call('/settings')]); }
+  root.innerHTML = `<div class="scroll-page"><div class="page"><div class="page-head"><div><h1 class="grad">MailVault-Archiv</h1><p>Archivierte E-Mails ansehen und bei Bedarf zurücklegen</p></div></div><div id="mv-set"><div class="skel" style="height:120px"></div></div></div></div>`;
+  let status;
+  try { status = await app.call('/status'); }
   catch (e) { root.querySelector('#mv-set').innerHTML = `<div class="card"><p>${esc(e.message)}</p></div>`; return; }
-  if (!view || view.kind !== 'settings') return;
-  const rule = (id) => cfg.settings.accounts[String(id)] || { enabled: false, olderThanDays: 365, deleteAfterDays: null };
+  if (!view || view.kind !== 'setup') return;
+  const askPassword = status.code === 'password';
   root.querySelector('#mv-set').innerHTML = `
     <div class="card"><h3>${icon('vault')}Archiv</h3>
-      ${status.ready ? `<p>${fmtNum(status.messages)} E-Mails · ${fmtSize(status.bytes)}</p><p class="muted small">Ort: ${esc(status.dataDir || '')}</p>`
-        : `<p class="err">${esc(status.error || '')}</p>`}
+      ${status.ready ? `<p>Verbunden: ${fmtNum(status.messages)} E-Mails · ${fmtSize(status.bytes)}</p>` : `<p class="err">${esc(status.error || '')}</p>`}
+      <label class="mv-field"><span>Ordner des MailVault-Archivs</span><input class="input" id="mv-dir" value="${esc(status.dataDir || '')}" spellcheck="false"></label>
+      <label class="mv-field" id="mv-pw-row" ${askPassword ? '' : 'hidden'}><span>MailVault-Kennwort</span><input class="input" id="mv-pw" type="password" autocomplete="off"></label>
+      <div class="mv-actions"><button class="btn primary" id="mv-connect">${icon('check')}Verbinden</button></div>
     </div>
-    <div class="card"><h3>${icon('clock')}Automatisch archivieren<button class="btn sm" id="mv-run">${icon('refresh')}Jetzt ausführen</button></h3>
-      <p class="muted small">Sendma prüft jede Stunde, ob E-Mails das eingestellte Alter erreicht haben, und legt sie in MailVault ab. Papierkorb, Spam und Entwürfe werden nicht archiviert. MailVault muss dafür nicht geöffnet sein.</p>
-      ${cfg.accounts.length ? cfg.accounts.map((a) => { const r = rule(a.id); return `<div class="mv-rule" data-acc="${a.id}">
-        <div class="set-row"><div class="lbl"><b>${esc(a.email)}</b><span>E-Mails dieses Kontos automatisch archivieren</span></div><label class="toggle"><input type="checkbox" data-k="enabled" ${r.enabled ? 'checked' : ''}><span></span></label></div>
-        <div class="mv-rule-body" ${r.enabled ? '' : 'hidden'}>
-          <label class="mv-line">Archivieren, wenn älter als <input class="input mv-num" type="number" min="1" max="36500" data-k="olderThanDays" value="${r.olderThanDays}"> Tage</label>
-          <label class="mv-line"><input type="checkbox" data-k="delete" ${r.deleteAfterDays !== null ? 'checked' : ''}> Danach auf dem Mailserver löschen, wenn älter als <input class="input mv-num" type="number" min="1" max="36500" data-k="deleteAfterDays" value="${r.deleteAfterDays ?? Math.max(r.olderThanDays, 730)}"> Tage</label>
-        </div></div>`; }).join('') : '<p class="muted">In Sendma ist noch kein E-Mail-Konto eingerichtet.</p>'}
-      <p class="muted small">${status.running ? `Läuft gerade: ${esc(status.running.label)} (${status.running.done} von ${status.running.total})` : status.lastRun ? `Letzter Lauf: ${esc(fmtDate(status.lastRun, true))} – ${esc(status.lastResult || '')}` : 'Noch nicht gelaufen.'}</p>
-    </div>
-    <div class="note">${icon('lock', 'icon-sm')} Gelöscht wird nur, was nachweislich im Archiv liegt. E-Mails, die Sie aus dem Archiv zurückgelegt haben, löscht die automatische Archivierung nicht noch einmal.</div>`;
-  const save = async () => {
-    const accounts = {};
-    for (const el of root.querySelectorAll('.mv-rule')) {
-      const get = (k) => el.querySelector(`[data-k="${k}"]`);
-      accounts[el.dataset.acc] = { enabled: get('enabled').checked, olderThanDays: Number(get('olderThanDays').value) || 365, deleteAfterDays: get('delete').checked ? Number(get('deleteAfterDays').value) || null : null };
-      el.querySelector('.mv-rule-body').hidden = !get('enabled').checked;
+    <div class="note">${icon('lock', 'icon-sm')} Das Kennwort wird nur einmal gebraucht und nicht gespeichert. Wird es in MailVault geändert, fragt Sendma hier wieder danach. Archiviert wird weiterhin nur in MailVault.</div>`;
+  const pw = root.querySelector('#mv-pw');
+  if (askPassword) pw.focus();
+  const connect = async () => {
+    const btn = root.querySelector('#mv-connect');
+    btn.disabled = true;
+    try {
+      await app.call('/setup', { body: { dataDir: root.querySelector('#mv-dir').value, password: pw.value } });
+      ui.toast('Mit dem MailVault-Archiv verbunden', { type: 'ok', icon: 'vault', ms: 3000 });
+      await loadFolders();
+      if (view?.kind === 'setup') drawSetup();
+    } catch (e) {
+      btn.disabled = false;
+      const st = await app.call('/status').catch(() => null);
+      if (st?.code === 'password' || /Kennwort/.test(e.message)) root.querySelector('#mv-pw-row').hidden = false;
+      ui.errToast(e);
     }
-    try { await app.call('/settings', { method: 'PUT', body: { accounts } }); ui.toast('Gespeichert', { type: 'ok', ms: 1500 }); } catch (e) { ui.errToast(e); }
   };
-  root.querySelectorAll('.mv-rule input').forEach((i) => i.addEventListener('change', save));
-  root.querySelector('#mv-run').onclick = async () => {
-    try { await app.call('/auto/run', { body: {} }); ui.toast('Automatische Archivierung gestartet', { icon: 'vault', ms: 2500 }); } catch (e) { ui.errToast(e); }
-  };
+  root.querySelector('#mv-connect').onclick = connect;
+  pw.addEventListener('keydown', (e) => { if (e.key === 'Enter') connect(); });
 }

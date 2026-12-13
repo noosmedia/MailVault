@@ -1,48 +1,68 @@
-// Archive access for the Sendma plugin. Runs inside Sendma (plain Node, no Electron) and opens the
-// MailVault archive directly, so MailVault itself does not have to be running. The master key was
-// handed over by MailVault when the plugin was installed and is kept encrypted with Sendma's key.
+// Archive access for the Sendma plugin. Runs inside Sendma (plain Node, no Electron) and only reads
+// the MailVault archive, so MailVault itself does not have to be running. For a password-protected
+// archive the user enters the MailVault password once in Sendma; the plugin then keeps the archive
+// key encrypted with Sendma's own key.
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import type { ArchiveProfileConfig, AttachmentIndexSettings, DateRange, SearchQuery, SortField } from '@shared/types'
-import { enabledExtensions } from '../main/attachText'
+import type { DateRange, SearchQuery, SortField } from '@shared/types'
 import { KeyStore } from '../main/crypto'
-import { hashRaw, prepareMessage } from '../main/parse'
-import { ROOT_FOLDER, Store, type ServerOrigin } from '../main/store'
+import { Store } from '../main/store'
 
-export const DEFAULT_INDEX: AttachmentIndexSettings = { text: false, pdf: false, office97: false, officeXml: false, openDocument: false, other: '' }
-
-// Written by MailVault into <Sendma config>/plugin-data/mailvault/config.json.
+// Kept by the plugin in <Sendma config>/plugin-data/mailvault/config.json.
 export interface PluginConfig {
-  dataDir: string
+  dataDir?: string
   keyId?: string
-  key?: string // master key, base64, encrypted with Sendma's secret.key
-  mailvaultVersion?: string
+  key?: string // archive key, base64, encrypted with Sendma's secret.key
 }
 
 export class VaultError extends Error {
-  constructor(readonly code: 'setup' | 'missing' | 'key' | 'busy', message: string) {
+  constructor(readonly code: 'setup' | 'missing' | 'password' | 'busy', message: string) {
     super(message)
   }
+}
+
+const NEED_PASSWORD = 'Das MailVault-Archiv ist mit einem Kennwort geschützt. Bitte das MailVault-Kennwort einmal eingeben.'
+
+function archiveFiles(dataDir: string): { dbPath: string; keyPath: string } {
+  const dbPath = join(dataDir, 'archive.db')
+  const keyPath = join(dataDir, 'vault.key')
+  if (!existsSync(dbPath) || !existsSync(keyPath)) throw new VaultError('missing', `Im Ordner „${dataDir}“ wurde kein MailVault-Archiv gefunden.`)
+  if (existsSync(keyPath + '.new')) throw new VaultError('busy', 'MailVault ändert gerade das Kennwort des Archivs. Bitte gleich noch einmal versuchen.')
+  return { dbPath, keyPath }
+}
+
+// Checks a folder and, for a protected archive, the password. Returns what the plugin keeps:
+// the folder and, if the archive is protected, the archive key (not yet encrypted).
+export function checkArchive(dataDir: string, password: string): { dataDir: string; keyId?: string; key?: Buffer } {
+  const { dbPath, keyPath } = archiveFiles(dataDir)
+  const keys = new KeyStore(keyPath)
+  if (keys.isProtected && !keys.unlock(password)) {
+    throw new VaultError('password', password ? 'Das Kennwort ist falsch.' : NEED_PASSWORD)
+  }
+  const store = new Store(dbPath, keys)
+  try {
+    if (!keyFits(store, keys)) throw new VaultError('password', 'Der Schlüssel passt nicht zu diesem Archiv.')
+  } finally {
+    store.close()
+  }
+  return keys.isProtected ? { dataDir, keyId: keys.keyId, key: keys.exportKey() } : { dataDir }
 }
 
 export class Vault {
   private store: Store | null = null
   private stamp = ''
 
-  constructor(private readConfig: () => PluginConfig | null, private decrypt: (s: string) => string) {}
+  constructor(private readConfig: () => PluginConfig, private decrypt: (s: string) => string) {}
 
   // The open archive. Reopened automatically when MailVault replaced the database or the key file
   // (restore of a backup, password change).
   open(): Store {
     const cfg = this.readConfig()
-    if (!cfg?.dataDir) throw new VaultError('setup', 'Das MailVault-Plugin ist nicht vollständig eingerichtet. Bitte in MailVault unter Verwaltung → Mailprogramme „Plugin installieren“ wählen.')
-    const dbPath = join(cfg.dataDir, 'archive.db')
-    const keyPath = join(cfg.dataDir, 'vault.key')
-    if (!existsSync(dbPath) || !existsSync(keyPath)) throw new VaultError('missing', `Das MailVault-Archiv wurde nicht gefunden (${cfg.dataDir}).`)
-    if (existsSync(keyPath + '.new')) throw new VaultError('busy', 'MailVault ändert gerade das Kennwort des Archivs.')
+    if (!cfg.dataDir) throw new VaultError('setup', 'Bitte den Ordner des MailVault-Archivs angeben.')
+    const { dbPath, keyPath } = archiveFiles(cfg.dataDir)
     const db = statSync(dbPath)
     const key = statSync(keyPath)
-    const stamp = `${db.ino}:${key.ino}:${key.mtimeMs}:${cfg.keyId ?? ''}:${cfg.key ?? ''}`
+    const stamp = `${cfg.dataDir}:${db.ino}:${key.ino}:${key.mtimeMs}:${cfg.keyId ?? ''}:${cfg.key ?? ''}`
     if (this.store && stamp === this.stamp) return this.store
     this.close()
     const keys = new KeyStore(keyPath)
@@ -53,14 +73,13 @@ export class Vault {
       } catch {
         master = null
       }
-      if (!master || !keys.useKey(master, cfg.keyId)) {
-        throw new VaultError('key', 'Der Archiv-Schlüssel ist nicht mehr gültig, weil das Kennwort in MailVault geändert wurde. MailVault erneuert ihn beim nächsten Öffnen von selbst.')
-      }
+      // no key yet, or the password was changed in MailVault since: ask for it (again)
+      if (!master || !keys.useKey(master, cfg.keyId)) throw new VaultError('password', NEED_PASSWORD)
     }
     const store = new Store(dbPath, keys)
     if (!keyFits(store, keys)) {
       store.close()
-      throw new VaultError('key', 'Der Archiv-Schlüssel passt nicht zu diesem Archiv. MailVault erneuert ihn beim nächsten Öffnen von selbst.')
+      throw new VaultError('password', NEED_PASSWORD)
     }
     this.store = store
     this.stamp = stamp
@@ -97,17 +116,6 @@ export function readJsonFile<T>(file: string): T | null {
   } catch {
     return null
   }
-}
-
-export function indexExtensions(store: Store): Set<string> {
-  const raw = store.getMeta('attachmentIndex')
-  let s = DEFAULT_INDEX
-  try {
-    if (raw) s = { ...DEFAULT_INDEX, ...JSON.parse(raw) }
-  } catch {
-    s = DEFAULT_INDEX
-  }
-  return enabledExtensions(s)
 }
 
 // ---- search ----
@@ -147,9 +155,9 @@ export function paging(get: (k: string) => unknown): { sort: SortField; desc: bo
   }
 }
 
-// ---- archiving ----
+// ---- restore ----
 
-// A Sendma mail account as far as the archive needs it.
+// A Sendma mail account as far as restoring needs it.
 export interface SendmaAccountInfo {
   id: number
   email: string
@@ -157,58 +165,10 @@ export interface SendmaAccountInfo {
   imap_host: string
 }
 
-// Same account key as MailVault's own IMAP profiles ("user@host"), so a mail that MailVault already
-// archived through an IMAP profile is recognised and not archived a second time.
+// Same account key as MailVault uses for the origin of a mail ("user@host").
 export function accountKey(a: Pick<SendmaAccountInfo, 'username' | 'email' | 'imap_host'>): string {
   return `${a.username || a.email}@${a.imap_host}`.toLowerCase()
 }
-
-// Archive folder for a Sendma account: the target folder of a MailVault IMAP profile for the same
-// account if there is one (the mails then land next to what that profile archived), otherwise a
-// folder named after the e-mail address.
-export function accountFolder(store: Store, a: SendmaAccountInfo): number {
-  const user = (a.username || a.email).toLowerCase()
-  const host = a.imap_host.toLowerCase()
-  for (const p of store.profiles('archive')) {
-    const c = p.config as ArchiveProfileConfig
-    if (c.type === 'imap' && c.imap && c.imap.user.toLowerCase() === user && c.imap.host.toLowerCase() === host) {
-      return store.childFolder(ROOT_FOLDER, c.targetFolderName || p.name)
-    }
-  }
-  return store.childFolder(ROOT_FOLDER, a.email)
-}
-
-export interface ArchiveInput {
-  raw: Buffer
-  origin?: ServerOrigin
-  baseFolder: () => number
-  folder: string[] // mailbox path below the base folder
-  serverSize?: number
-  date?: number
-}
-
-// Archives one message. Never creates a duplicate: if this server message or the same content is
-// already in the archive, only its origin is noted.
-export async function archiveRaw(store: Store, exts: Set<string>, m: ArchiveInput): Promise<{ id: number; created: boolean; hash: string }> {
-  const hash = hashRaw(m.raw)
-  const known = m.origin ? store.originMessage(m.origin) : undefined
-  if (known && known.hash === hash) return { id: known.id, created: false, hash }
-  const existing = store.archivedMessageByHash(hash)
-  if (existing) {
-    if (m.origin) store.recordOrigin(existing.id, m.origin, { folderId: existing.folderId, profileId: null, verified: true, serverSize: m.serverSize })
-    return { id: existing.id, created: false, hash }
-  }
-  const prepared = await prepareMessage(m.raw, ROOT_FOLDER, exts, m.date)
-  return store.tx(() => {
-    const folderId = store.ensureFolderPath(m.baseFolder(), m.folder)
-    store.addMessage({ ...prepared, folderId })
-    const id = store.messageIdOf(folderId, hash)!
-    if (m.origin) store.recordOrigin(id, m.origin, { folderId, profileId: null, verified: true, serverSize: m.serverSize })
-    return { id, created: true, hash }
-  })
-}
-
-// ---- restore ----
 
 export interface SendmaFolderInfo {
   id: number
