@@ -176,6 +176,7 @@ function drawShell() {
   root.innerHTML = `<div class="mailview mv-view l-${layout}">
     <section class="pane listpane">
       <div class="list-head">
+        <span class="mv-badge">${icon('vault')}MailVault-Archiv</span>
         <div class="list-title"><h2 class="grad" id="mv-title"></h2><span class="cnt" id="mv-count"></span></div>
         <div class="list-tools">
           <label class="mv-search">${icon('search', 'icon-sm')}<input id="mv-q" type="search" placeholder="Im Archiv suchen …" autocomplete="off" spellcheck="false"></label>
