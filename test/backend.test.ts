@@ -433,3 +433,24 @@ test('Abgebrochener Schlüsseltausch wird beim Start aufgelöst', async () => {
   assert.equal(d.isOpen, true, 'altes Archiv ohne Kennwort weiter nutzbar')
   d.close()
 })
+
+test('Kanalliste: Backend meldet genau die erlaubten Kanäle an, die Oberfläche nutzt nur diese', async () => {
+  const { INVOKE_CHANNELS, isInvokeChannel, isEventChannel } = await import('../src/shared/channels')
+  const allowed = new Set<string>(INVOKE_CHANNELS)
+  assert.equal(allowed.size, INVOKE_CHANNELS.length, 'doppelter Eintrag in der Kanalliste')
+  const main = readFileSync(join('src', 'main', 'index.ts'), 'utf8')
+  const registered = new Set([...main.matchAll(/\bhandle\(\s*'([^']+)'/g)].map((m) => m[1]))
+  assert.deepEqual([...registered].sort(), [...allowed].sort())
+  const rendererDir = join('src', 'renderer', 'src')
+  const files = readdirSync(rendererDir, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f))
+  for (const f of files) {
+    for (const m of readFileSync(join(rendererDir, f), 'utf8').matchAll(/\bcall(?:<[^(]*>)?\(\s*'([^']+)'/g)) {
+      assert.ok(allowed.has(m[1]), `${f}: Kanal ${m[1]} fehlt in der Liste`)
+    }
+  }
+  assert.equal(isInvokeChannel('messages:list'), true)
+  assert.equal(isInvokeChannel('irgendwas:anderes'), false)
+  assert.equal(isInvokeChannel(42), false)
+  assert.equal(isEventChannel('job:progress'), true)
+  assert.equal(isEventChannel('app:status'), false)
+})

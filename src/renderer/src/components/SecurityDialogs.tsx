@@ -29,6 +29,7 @@ export function PasswordDialog({ onClose }: { onClose: () => void }): React.JSX.
     <Dialog title={prot ? 'Kennwortschutz ändern' : 'Kennwortschutz aktivieren'} onClose={onClose} footer={<><span /><div className="row"><button className="btn" onClick={onClose}>Abbrechen</button><button className="btn primary" disabled={!valid} onClick={submit}>OK</button></div></>}>
       <h2><Icon name="lock" size={30} />{prot ? 'Kennwort ändern' : 'Kennwort setzen'}</h2>
       <p>{prot ? 'Das Archiv ist bereits durch ein Kennwort geschützt.' : 'Legen Sie ein Kennwort fest, um Ihr Archiv vor unberechtigtem Zugriff zu schützen.'}</p>
+      <p className="muted small">Das Kennwort schützt die E-Mails selbst (Text und Anhänge). Betreff, Absender und Empfänger, Anhangnamen sowie die Wörter im Suchindex bleiben in der Archivdatei lesbar, damit Suche und Sortierung schnell bleiben. Für vollständigen Schutz zusätzlich das Laufwerk oder den USB-Stick verschlüsseln.</p>
       <form className="formGrid" onSubmit={(e) => { e.preventDefault(); if (valid) submit() }}>
         {prot && <><label>Aktuelles Kennwort:</label><input type="password" autoFocus value={cur} onChange={(e) => setCur(e.target.value)} /></>}
         {prot && <><span /><label className="check"><input type="checkbox" checked={remove} onChange={(e) => setRemove(e.target.checked)} />Kennwortschutz entfernen</label></>}

@@ -17,7 +17,7 @@ Technik: Electron 45 · React 19 · TypeScript · SQLite mit FTS5 (in Electron e
 | Suche | Suchbegriffe werden in Trefferliste und E-Mail farbig markiert; Schnellsuche, Detailsuche (Betreff, Absender/Empfänger, Inhalt, Anhangnamen, Anhanginhalte, Ordner, Von, An/Cc/Bcc, Datum, Archivierungsdatum, mit/ohne Anhang, Größe, Wichtigkeit), Wildcards `Auto*`, Phrasen, gespeicherte Suchordner |
 | Export | IMAP (Gmail, Exchange …), Thunderbird/SeaMonkey („Lokale Ordner"), EML-Verzeichnis, MBOX; als Profil oder direkt per Rechtsklick auf einen Ordner |
 | Verwaltung | Datenverzeichnis, Anhang-Indexierung (txt/csv, PDF, Office 97–2003, Office 2007+, OpenDocument, eigene Endungen), Index neu aufbauen, Speicher freigeben, Datenintegrität prüfen |
-| Sicherheit | Kennwortschutz (scrypt + AES-256-GCM), Datensicherung auf HDD/USB und Wiederherstellung |
+| Sicherheit | Kennwortschutz (scrypt + AES-256-GCM), Datensicherung auf HDD/USB und Wiederherstellung; die Oberfläche darf nur die vorgesehenen Programmfunktionen aufrufen (feste Kanalliste) |
 | Ergebnisse | Protokoll jedes Laufs, Filter nach Zeitraum, Profil und Ergebnis, Aufbewahrungsdauer |
 
 ## Portable Nutzung
@@ -82,5 +82,5 @@ test/            Backend-Tests (node:test)
 
 * Kein direkter Outlook-Zugriff (MAPI) und kein Export nach PST/MSG. Lesen von PST und MSG funktioniert.
 * Microsoft 365 / Exchange Online benötigt ein OAuth2-Zugriffstoken. Eine eigene Anmeldung bei Microsoft ist nicht eingebaut.
-* Bei aktivem Kennwortschutz sind die Nachrichteninhalte verschlüsselt, Metadaten und Suchindex dagegen nicht.
+* Bei aktivem Kennwortschutz sind die Nachrichteninhalte (Text und Anhänge) verschlüsselt, Metadaten (Betreff, Absender, Empfänger, Datum, Anhangnamen) und die Wörter im Suchindex dagegen nicht. Ohne Kennwort liegt der Schlüssel offen in `vault.key` neben dem Archiv. Für vollständigen Schutz das Laufwerk bzw. den USB-Stick verschlüsseln (z. B. VeraCrypt, LUKS, BitLocker).
 * Die Oberfläche gibt es nur auf Deutsch.

@@ -9,6 +9,7 @@ import type {
 } from '@shared/types'
 import { UiStore } from './ui'
 import { nextRunAfter } from '@shared/schedule'
+import type { InvokeChannel } from '@shared/channels'
 import { Archive } from './archive'
 import { ProfileQueue } from './queue'
 import { autodetect, PRESETS } from './autodetect'
@@ -145,7 +146,7 @@ function createWindow(): void {
   else void win.loadFile(join(__dirname, '../renderer/index.html'))
 }
 
-function handle<A extends unknown[], R>(channel: string, fn: (...args: A) => R | Promise<R>): void {
+function handle<A extends unknown[], R>(channel: InvokeChannel, fn: (...args: A) => R | Promise<R>): void {
   ipcMain.handle(channel, (_e: IpcMainInvokeEvent, ...args: unknown[]) => fn(...(args as A)))
 }
 

@@ -1,4 +1,5 @@
 import type { JobProgress } from '@shared/types'
+import type { InvokeChannel } from '@shared/channels'
 
 declare global {
   interface Window {
@@ -10,7 +11,7 @@ declare global {
   }
 }
 
-export function call<T = void>(channel: string, ...args: unknown[]): Promise<T> {
+export function call<T = void>(channel: InvokeChannel, ...args: unknown[]): Promise<T> {
   return window.mailvault.invoke(channel, ...args).catch((e: Error) => {
     throw new Error(e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
   }) as Promise<T>

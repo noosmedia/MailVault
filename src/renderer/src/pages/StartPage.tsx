@@ -65,7 +65,8 @@ export function StartPage(): React.JSX.Element {
           <div className="kv" style={{ gridTemplateColumns: '1fr' }}>
             {!d.attachmentIndexConfigured && <span className="row"><Icon name="info" /> Die Indexierung der Inhalte von E-Mail-Anhängen ist nicht konfiguriert. <button className="link" onClick={() => go({ kind: 'admin' })}>Einrichten</button></span>}
             {d.messageCount === 0 && <span className="row"><Icon name="info" /> Das Archiv ist noch leer. <button className="link" onClick={() => go({ kind: 'archive' })}>Jetzt E-Mails archivieren</button></span>}
-            {d.attachmentIndexConfigured && d.messageCount > 0 && <span className="muted">Keine neuen Hinweise.</span>}
+            {!d.passwordProtected && <span className="row"><Icon name="info" /> Kein Kennwort gesetzt: Wer die Archivdatei hat, kann alle E-Mails lesen. <button className="link" onClick={openPassword}>Kennwort setzen</button></span>}
+            {d.attachmentIndexConfigured && d.messageCount > 0 && d.passwordProtected && <span className="muted">Keine neuen Hinweise.</span>}
           </div>
           <div className="section" style={{ fontSize: 13, margin: '12px 0 4px' }}>Lizenz</div>
           <div className="kv" style={{ gridTemplateColumns: '1fr' }}><b>Privates Projekt – nur für den persönlichen Gebrauch.</b></div>
