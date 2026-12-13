@@ -4,6 +4,7 @@ import { call, fmtBytes } from '../api'
 import { confirmDialog, Dialog, guard } from '../components/Dialog'
 import { AppearanceSettings } from '../components/AppearanceSettings'
 import { Icon } from '../components/Icon'
+import { MailClientsSettings } from '../components/MailClientsSettings'
 import { useApp } from '../state'
 
 const GROUPS: { key: keyof Omit<AttachmentIndexSettings, 'other'>; label: string; exts: string }[] = [
@@ -83,6 +84,8 @@ export function AdminPage(): React.JSX.Element {
           <label className="check"><input type="checkbox" checked={background} onChange={(e) => void guard(async () => setBackground(await call<boolean>('settings:background', e.target.checked)))} />Beim Schließen des Fensters im Infobereich weiterlaufen (Beenden über das Symbol im Infobereich)</label>
         </div>
       </div>
+
+      <MailClientsSettings />
 
       <div className="section">Sicherheit und Sicherung</div>
       <div className="intro">

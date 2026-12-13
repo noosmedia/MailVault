@@ -15,6 +15,7 @@ import { Archive } from './archive'
 import { ProfileQueue } from './queue'
 import { autodetect, PRESETS } from './autodetect'
 import { JobRunner } from './jobs'
+import { Connector } from './connector'
 import { compact, rebuildIndex, verifyIntegrity } from './maintenance'
 import { dataDir, launcherPath } from './paths'
 import { listDirFolders, outlookPstCandidates, windowsLiveMailDir } from './sources/files'
@@ -32,6 +33,7 @@ let jobs: JobRunner
 let queue: ProfileQueue
 let tray: Tray | null = null
 let ui: UiStore
+let connector: Connector
 let quitting = false
 let pendingProfileRun: number | null = null
 
@@ -222,6 +224,12 @@ function registerIpc(): void {
     }
   })
   handle('settings:userName', (name: string) => archive.store.setMeta('userName', name))
+
+  // ---- mail programs (local interface, see connector.ts) ----
+  handle('clients:list', () => connector.list())
+  handle('clients:connect', (id: string) => connector.connect(id))
+  handle('clients:disconnect', (id: string) => connector.disconnect(id))
+  handle('clients:renewToken', () => connector.renewToken())
 
   // ---- appearance ----
   handle('ui:get', () => ui.get())
@@ -465,8 +473,10 @@ if (!gotLock) {
     queue = new ProfileQueue(archive, jobs, () => {
       if (jobs.busy) sendJobState()
     })
+    connector = new Connector({ archive, busy: () => jobs.busy, version: app.getVersion(), launcher: launcherPath(), showWindow })
     registerIpc()
     createWindow()
+    void connector.start().catch((e) => console.error(e))
     updateTray()
     win!.webContents.once('did-finish-load', () => {
       startPendingProfile()
@@ -479,6 +489,7 @@ if (!gotLock) {
   })
   app.on('will-quit', () => {
     removeTempFiles()
+    void connector?.stop()
   })
   app.on('window-all-closed', () => {
     archive?.close()

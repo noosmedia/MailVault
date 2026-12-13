@@ -17,6 +17,7 @@ Technik: Electron 45 · React 19 · TypeScript · SQLite mit FTS5 (in Electron e
 | Suche | Suchbegriffe werden in Trefferliste und E-Mail farbig markiert; Schnellsuche, Detailsuche (Betreff, Absender/Empfänger, Inhalt, Anhangnamen, Anhanginhalte, Ordner, Von, An/Cc/Bcc, Datum, Archivierungsdatum, mit/ohne Anhang, Größe, Wichtigkeit), Wildcards `Auto*`, Phrasen, gespeicherte Suchordner |
 | Export | IMAP (Gmail, Exchange …), Thunderbird/SeaMonkey („Lokale Ordner"), EML-Verzeichnis, MBOX; als Profil oder direkt per Rechtsklick auf einen Ordner |
 | Verwaltung | Datenverzeichnis, Anhang-Indexierung (txt/csv, PDF, Office 97–2003, Office 2007+, OpenDocument, eigene Endungen), Index neu aufbauen, Speicher freigeben, Datenintegrität prüfen |
+| Mailprogramme | Verwaltung → Mailprogramme: MailVault mit Sendma verbinden (lokale Schnittstelle nur auf 127.0.0.1, eigener Zugangsschlüssel, kein Zugriff aus Webseiten; Archiv-Kennwort wird nie weitergegeben). Beschreibung: [docs/schnittstelle.md](docs/schnittstelle.md) |
 | Sicherheit | Kennwortschutz (scrypt + AES-256-GCM), Datensicherung auf HDD/USB und Wiederherstellung; die Oberfläche darf nur die vorgesehenen Programmfunktionen aufrufen (feste Kanalliste) |
 | Ergebnisse | Protokoll jedes Laufs, Filter nach Zeitraum, Profil und Ergebnis, Aufbewahrungsdauer |
 

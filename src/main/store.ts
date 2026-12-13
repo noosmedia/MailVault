@@ -230,6 +230,12 @@ export class Store {
     return !!this.q('SELECT 1 FROM messages m JOIN blobs b ON b.hash = m.hash WHERE m.hash = ? LIMIT 1').get(hash)
   }
 
+  // The archive message with exactly this content (any folder, content present), oldest first.
+  archivedMessageByHash(hash: string): { id: number; folderId: number } | undefined {
+    const r = this.q('SELECT m.id, m.folder_id FROM messages m JOIN blobs b ON b.hash = m.hash WHERE m.hash = ? ORDER BY m.id LIMIT 1').get(hash) as Row | undefined
+    return r ? { id: Number(r.id), folderId: Number(r.folder_id) } : undefined
+  }
+
   // All Message-IDs in the archive, normalized (see normalizeMessageId).
   archivedMessageIds(): Set<string> {
     const out = new Set<string>()

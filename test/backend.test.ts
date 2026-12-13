@@ -18,6 +18,8 @@ import { nextRunAfter, describeSchedule } from '../src/shared/schedule'
 import { buildHighlighter, splitMatches } from '../src/renderer/src/highlight'
 import { DEFAULT_UI, UiStore, zoomFactor } from '../src/main/ui'
 import { isRiskyAttachment, removeStaleTempFiles, removeTempFiles, writeTempFile } from '../src/main/safety'
+import { Connector } from '../src/main/connector'
+import { request as httpRequest } from 'node:http'
 import { copyFileSync, renameSync, statSync } from 'node:fs'
 import { createServer } from 'node:net'
 import type { ArchiveProfileConfig, Profile, SearchQuery } from '../src/shared/types'
@@ -661,3 +663,130 @@ test('IMAP: Herkunft, nachtragen, verschobene und kopierte Mails ohne neuen Down
   await client.logout()
   archive.close()
 })
+
+test('Schnittstelle für Mailprogramme: Zugangsschutz, Sperre, Archivieren ohne Duplikate, Suche, Rohdaten', async () => {
+  const sendmaDir = tmp()
+  process.env.SENDMA_CONFIG = sendmaDir
+  const dir = tmp()
+  const archive = new Archive(dir)
+  let busy = false
+  let shown = 0
+  const c = new Connector({ archive, busy: () => busy, version: '9.9.9', launcher: '/pfad/MailVault.AppImage', showWindow: () => shown++ })
+  try {
+    assert.equal(c.list()[0].installed, true)
+    assert.equal(c.list()[0].connected, false)
+    await c.connect('sendma')
+    const file = join(sendmaDir, 'mailvault.json')
+    const info = JSON.parse(readFileSync(file, 'utf8')) as { url: string; token: string; launcher: string; apiVersion: number }
+    if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600, 'Verbindungsdatei nur für den Benutzer lesbar')
+    assert.equal(info.launcher, '/pfad/MailVault.AppImage')
+    assert.equal(info.apiVersion, 1)
+    assert.match(info.url, /^http:\/\/127\.0\.0\.1:\d+\/api\/v1$/)
+    const call = async (path: string, init: { method?: string; body?: unknown; token?: string } = {}): Promise<{ status: number; json: any; buf: Buffer }> => {
+      const r = await fetch(info.url + path, {
+        method: init.method ?? 'GET',
+        headers: { Authorization: `Bearer ${init.token ?? info.token}`, ...(init.body ? { 'Content-Type': 'application/json' } : {}) },
+        body: init.body ? JSON.stringify(init.body) : undefined
+      })
+      const buf = Buffer.from(await r.arrayBuffer())
+      let json: any = null
+      try { json = JSON.parse(buf.toString('utf8')) } catch { /* binary */ }
+      return { status: r.status, json, buf }
+    }
+    const raw = (path: string, headers: Record<string, string>): Promise<number> => new Promise((resolve, reject) => {
+      const u = new URL(info.url + path)
+      const req = httpRequest({ host: '127.0.0.1', port: u.port, path: u.pathname, headers }, (res) => { res.resume(); resolve(res.statusCode!) })
+      req.on('error', reject)
+      req.end()
+    })
+
+    // access protection
+    assert.equal((await call('/status', { token: 'falsch' })).status, 401)
+    assert.equal(await raw('/status', { Authorization: `Bearer ${info.token}`, Host: 'boese.example:80' }), 403, 'fremder Host (DNS-Rebinding)')
+    assert.equal(await raw('/status', { Authorization: `Bearer ${info.token}`, Origin: 'http://boese.example' }), 403, 'Aufruf aus einer Webseite')
+    const st = await call('/status')
+    assert.equal(st.status, 200)
+    assert.deepEqual([st.json.app, st.json.locked, st.json.version], ['MailVault', false, '9.9.9'])
+    assert.equal((await call('/show', { method: 'POST' })).status, 200)
+    assert.equal(shown, 1)
+
+    // archive from the mail program
+    const m1 = mail(1, { subject: 'Rechnung Fahrrad', attach: { name: 'beleg.txt', text: 'Belegtext' } })
+    const o1 = { account: 'Ich@Mail.Example', mailbox: 'INBOX', uidvalidity: 7, uid: 11 }
+    const r1 = await call('/archive', { method: 'POST', body: { raw: m1.toString('base64'), folder: ['ich@mail.example', 'INBOX'], origin: o1, serverSize: m1.length } })
+    assert.equal(r1.status, 200)
+    assert.equal(r1.json.created, true)
+    const id = r1.json.id as number
+    const again = await call('/archive', { method: 'POST', body: { raw: m1.toString('base64'), folder: ['ich@mail.example', 'INBOX'], origin: o1 } })
+    assert.deepEqual(again.json, { id, created: false }, 'gleiche Server-Mail nicht doppelt')
+    const copy = await call('/archive', { method: 'POST', body: { raw: m1.toString('base64'), folder: ['ich@mail.example', 'Projekte'], origin: { ...o1, mailbox: 'Projekte', uid: 3 } } })
+    assert.deepEqual(copy.json, { id, created: false }, 'gleicher Inhalt an anderer Stelle nicht doppelt')
+    assert.equal(archive.store.stats().messages, 1)
+    assert.equal(archive.store.originsOf(id).length, 2, 'beide Fundorte gemerkt')
+    assert.equal(archive.store.originsOf(id)[0].account, 'ich@mail.example', 'Konto in Kleinbuchstaben')
+    assert.equal(archive.store.folderPath(archive.store.messageRow(id)!.folder_id as number), 'Sendma/ich@mail.example/INBOX')
+    assert.equal((await call('/archive', { method: 'POST', body: { raw: '' } })).status, 400)
+
+    // read
+    const tree = await call('/folders')
+    assert.equal(tree.status, 200)
+    assert.equal(tree.json.children[0].name, 'Sendma')
+    const list = await call(`/messages?folder=${archive.store.messageRow(id)!.folder_id}`)
+    assert.deepEqual(list.json.items.map((x: { id: number }) => x.id), [id])
+    const found = await call('/search', { method: 'POST', body: { text: 'Fahrrad', limit: 10 } })
+    assert.equal(found.json.total, 1)
+    assert.equal((await call('/search', { method: 'POST', body: { text: 'Gibtsnicht' } })).json.total, 0)
+    const detail = await call(`/messages/${id}`)
+    assert.equal(detail.json.subject, 'Rechnung Fahrrad')
+    assert.deepEqual(detail.json.origins.map((o: { mailbox: string }) => o.mailbox).sort(), ['INBOX', 'Projekte'])
+    const src = await call(`/messages/${id}/raw`)
+    assert.ok(src.buf.equals(m1), 'Rohdaten unverändert')
+    const att = await call(`/messages/${id}/attachments/0`)
+    assert.equal(att.buf.toString(), 'Belegtext')
+    assert.equal((await call('/messages/999999')).status, 404)
+    assert.equal((await call('/gibtsnicht')).status, 404)
+
+    // busy: no writes during an archiving job
+    busy = true
+    const b = await call('/archive', { method: 'POST', body: { raw: mail(2).toString('base64') } })
+    assert.equal(b.status, 409)
+    assert.equal(archive.store.stats().messages, 1)
+    busy = false
+
+    // renew key: old one stops working, the connection file has the new one
+    c.renewToken()
+    assert.equal((await call('/status')).status, 401)
+    const info2 = JSON.parse(readFileSync(file, 'utf8')) as { token: string }
+    assert.notEqual(info2.token, info.token)
+    info.token = info2.token
+    assert.equal((await call('/status')).status, 200)
+
+    // locked archive: only status and "show window"
+    archive.changePassword('geheim12')
+    archive.close()
+    const locked = new Archive(dir)
+    const c2 = new Connector({ archive: locked, busy: () => false, version: '9.9.9', launcher: '/x', showWindow: () => shown++ })
+    await c.stop()
+    await c2.start()
+    const info3 = JSON.parse(readFileSync(file, 'utf8')) as { url: string; token: string }
+    assert.equal(info3.token, info.token, 'Schlüssel bleibt nach Neustart gleich')
+    info.url = info3.url
+    assert.equal((await call('/status')).json.locked, true)
+    const l = await call('/folders')
+    assert.equal(l.status, 423)
+    assert.match(l.json.message, /gesperrt/)
+    assert.equal((await call('/show', { method: 'POST' })).status, 200)
+    assert.equal(shown, 2)
+
+    // disconnect: file gone, key invalid, interface stopped
+    await c2.disconnect('sendma')
+    assert.equal(existsSync(file), false)
+    assert.equal(c2.running, false)
+    assert.equal(c2.list()[0].connected, false)
+    locked.close()
+  } finally {
+    await c.stop()
+    delete process.env.SENDMA_CONFIG
+  }
+})
+
