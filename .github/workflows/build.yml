@@ -41,4 +41,31 @@ jobs:
             release/*.zip
             release/*.AppImage
             release/*.tar.gz
+            release/*.dmg
           if-no-files-found: error
+
+  release:
+    name: Veröffentlichen
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: pakete, merge-multiple: true }
+      - name: Veröffentlichung anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la pakete
+          gh release create "$GITHUB_REF_NAME" pakete/* --repo "$GITHUB_REPOSITORY" --title "MailVault ${GITHUB_REF_NAME#v}" --notes "$(cat <<'EOF'
+          MailVault ist portabel: keine Installation, alle Daten liegen im Ordner `MailVaultData` neben der Programmdatei.
+
+          **Windows:** `MailVault-…-win-portable.exe` herunterladen und doppelklicken (der erste Start dauert 10–20 Sekunden). Windows warnt eventuell, weil das Programm nicht kostenpflichtig zertifiziert ist: „Weitere Informationen“ → „Trotzdem ausführen“. Alternativ `MailVault-…-win-x64.zip` entpacken und `MailVault.exe` starten.
+
+          **Linux:** `MailVault-…-linux-x86_64.AppImage` herunterladen, ausführbar machen (`chmod +x`) und starten. Alternativ `MailVault-…-linux-x64.tar.gz` entpacken und `./mailvault` starten.
+
+          **macOS:** `MailVault-…-mac-arm64.dmg` (Apple-Chip M1 und neuer) oder `MailVault-…-mac-x64.dmg` (Intel) öffnen und MailVault in einen Ordner ziehen. Beim ersten Start: Rechtsklick auf MailVault, dann „Öffnen“ (die App ist nicht bei Apple signiert). Meldet macOS „beschädigt“, im Terminal einmal `xattr -cr MailVault.app` ausführen.
+          EOF
+          )"

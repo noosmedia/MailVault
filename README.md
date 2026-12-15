@@ -1,6 +1,26 @@
+<img src="build/icon.png" width="72" height="72" alt="">
+
 # MailVault
 
 Portables E-Mail-Archiv für **Windows, Linux und macOS**, nur für den privaten Gebrauch gedacht.
+
+![MailVault im Rundgang: Startseite, Archiv mit Ordnern, HTML-Mail, Suche mit markierten Treffern, Archivieren, Verwaltung und helles Design](docs/bilder/mailvault-rundgang.gif)
+
+## Bilder
+
+Alle Bilder zeigen erfundene Beispieldaten.
+
+| | |
+|---|---|
+| ![Startseite, dunkel](docs/bilder/startseite-dunkel.png)<br>Startseite – dunkel | ![Startseite, hell](docs/bilder/startseite-hell.png)<br>Startseite – hell, Akzentfarbe Lila, Hintergrund Polarlicht |
+| ![Archiv mit Ordnerbaum und geöffneter E-Mail](docs/bilder/archiv-lesen.png)<br>Archiv: Ordnerbaum, Liste und E-Mail mit Anhang | ![HTML-Newsletter im Archiv](docs/bilder/html-mail.png)<br>HTML-E-Mail in der Leseansicht |
+| ![Detailsuche](docs/bilder/suche.png)<br>Detailsuche | ![Suchtreffer mit Markierung](docs/bilder/suchtreffer.png)<br>Suchtreffer in Liste, E-Mail und Anhangname markiert |
+| ![E-Mails archivieren](docs/bilder/archivieren.png)<br>Archivieren: Konten, Mailprogramme, Dateien und Profile | ![E-Mails exportieren](docs/bilder/exportieren.png)<br>Export nach IMAP, Thunderbird, EML und MBOX |
+| ![Verwaltung](docs/bilder/verwaltung.png)<br>Verwaltung: Design, Akzentfarbe, Hintergrund, Suchindex | ![Archiv im hellen Design](docs/bilder/archiv-hell.png)<br>Archiv – hell |
+
+## Herunterladen
+
+Die fertigen Programmdateien liegen bei den [Releases](https://github.com/noosmedia/MailVault/releases/latest). Eine Installation ist nicht nötig, siehe [Portable Nutzung](#portable-nutzung).
 
 Technik: Electron 45 · React 19 · TypeScript · SQLite mit FTS5 (in Electron eingebaut, keine nativen Module) · AES-256-GCM.
 
@@ -31,6 +51,7 @@ Alle Daten liegen im Ordner **`MailVaultData` neben der Programmdatei** (`archiv
 | Windows | `MailVault-<v>-win-x64.zip` | Entpacken, `MailVault.exe` starten (startet sofort) |
 | Linux | `MailVault-<v>-linux-x86_64.AppImage` | `chmod +x` und starten |
 | Linux | `MailVault-<v>-linux-x64.tar.gz` | Entpacken, `./mailvault` starten. Falls der Chromium-Sandbox-Fehler erscheint: `./mailvault --no-sandbox` |
+| macOS | `MailVault-<v>-mac-arm64.dmg` / `-x64.dmg` | Öffnen und MailVault in einen Ordner ziehen (arm64 = Apple-Chip M1 und neuer, x64 = Intel). Die App ist nicht signiert, daher beim ersten Start Rechtsklick → Öffnen. Meldet macOS „beschädigt“, im Terminal einmal `xattr -cr MailVault.app` ausführen. |
 | macOS | `MailVault-<v>-mac-arm64.zip` / `-x64.zip` | Entpacken. Die App ist nicht signiert, daher beim ersten Start Rechtsklick → Öffnen (oder `xattr -cr MailVault.app`). |
 
 Ein anderes Datenverzeichnis lässt sich über die Umgebungsvariable `MAILVAULT_DATA` setzen.
@@ -85,3 +106,7 @@ test/            Backend-Tests (node:test)
 * Microsoft 365 / Exchange Online benötigt ein OAuth2-Zugriffstoken. Eine eigene Anmeldung bei Microsoft ist nicht eingebaut.
 * Bei aktivem Kennwortschutz sind die Nachrichteninhalte (Text und Anhänge) verschlüsselt, Metadaten (Betreff, Absender, Empfänger, Datum, Anhangnamen) und die Wörter im Suchindex dagegen nicht. Ohne Kennwort liegt der Schlüssel offen in `vault.key` neben dem Archiv. Für vollständigen Schutz das Laufwerk bzw. den USB-Stick verschlüsseln (z. B. VeraCrypt, LUKS, BitLocker).
 * Die Oberfläche gibt es nur auf Deutsch.
+
+## Lizenz
+
+MIT, siehe [LICENSE](LICENSE).

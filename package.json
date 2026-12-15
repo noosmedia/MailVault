@@ -6,7 +6,7 @@
   "main": "out/main/index.js",
   "desktopName": "de.noos.mailvault.desktop",
   "author": "Noos",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "private": true,
   "scripts": {
     "dev": "electron-vite dev",
@@ -15,7 +15,7 @@
     "test": "esbuild test/backend.test.ts --bundle --platform=node --format=cjs --packages=external --alias:@shared=./src/shared --outfile=out/test/backend.test.cjs && node --test out/test/backend.test.cjs",
     "dist:win": "npm run build && electron-builder --win portable zip",
     "dist:linux": "npm run build && electron-builder --linux AppImage tar.gz",
-    "dist:mac": "npm run build && electron-builder --mac zip"
+    "dist:mac": "npm run build && electron-builder --mac zip dmg"
   },
   "devDependencies": {
     "@types/mailparser": "^3.9.0",

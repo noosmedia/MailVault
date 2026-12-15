@@ -73,7 +73,7 @@ export function StartPage(): React.JSX.Element {
             {d.attachmentIndexConfigured && d.messageCount > 0 && d.passwordProtected && <span className="muted">Keine neuen Hinweise.</span>}
           </div>
           <div className="dashTitle"><Icon name="shield" />Lizenz</div>
-          <div className="license">Privates Projekt – nur für den persönlichen Gebrauch.</div>
+          <div className="license">Freie Software unter der MIT-Lizenz.</div>
         </div>
       </div>
     </div>
